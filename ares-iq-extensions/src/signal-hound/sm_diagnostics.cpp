@@ -8,7 +8,7 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
-#include <ares-iq/signal-hound/sm.hpp>
+#include <ares-iq/signal-hound/sm_diagnostics.hpp>
 #include <ares/pyutil.hpp>
 #include <pybind11/pybind11.h>
 

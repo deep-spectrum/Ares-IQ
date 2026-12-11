@@ -11,6 +11,7 @@
 
 #include <ares-iq/signal-hound/sm.hpp>
 #include <ares-iq/signal-hound/sm/sm_api.hpp>
+#include <ares-iq/signal-hound/sm_exceptions.hpp>
 #include <ares/allocators/page_allocator.hpp>
 #include <ares/logging/log.hpp>
 #include <ares/mntpoint/mntpoint.hpp>

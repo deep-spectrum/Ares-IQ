@@ -8,7 +8,7 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
-#include <ares-iq/signal-hound/sm.hpp>
+#include <ares-iq/signal-hound/sm_device.hpp>
 
 int SMDevice::getSerial() const { return serial; }
 

@@ -8,7 +8,8 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
-#include <ares-iq/signal-hound/sm.hpp>
+#include <ares-iq/signal-hound/sm_device.hpp>
+#include <ares-iq/signal-hound/sm_utils.hpp>
 #include <ares/logging/log.hpp>
 #include <ares/pyutil.hpp>
 

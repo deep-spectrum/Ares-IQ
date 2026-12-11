@@ -8,7 +8,7 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
-#include <ares-iq/signal-hound/sm.hpp>
+#include <ares-iq/signal-hound/sm_exceptions.hpp>
 
 SmException::SmException(SmExceptionType type) : _type(type) {
     switch (type) {
