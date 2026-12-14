@@ -65,8 +65,6 @@ static void check_sm_status(SmStatus status, const std::string &caller) {
     }
 }
 
-SM::SM(const SMConfigs &configs) { _configs = configs; }
-
 SM::~SM() {
     // Don't want to release the GIL in destructors
     close_released();
@@ -258,6 +256,14 @@ double SM::reference_level() const {
     SM_API_CALL(smGetRefLevel(fd, &ref_level));
 
     return ref_level;
+}
+
+SM::StreamStateMachine SM::_build_stream_state_machine() {
+    const StreamStateArray stream_states = {
+        StreamState{.id = CONFIGURATION}, StreamState{.id = WAIT_UNTIL_TIME},
+        StreamState{.id = COLLECT}, StreamState{.id = DONE}};
+
+    return StreamStateMachine(stream_states);
 }
 
 std::tuple<int, int, int> SM::firmware_version_released() const {

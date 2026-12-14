@@ -16,12 +16,14 @@
 #include <ares-iq/signal-hound/sm_diagnostics.hpp>
 #include <ares-iq/signal-hound/ubx_msg.hpp>
 #include <ares/data-structures/queue.hpp>
+#include <ares/smf/smf.hpp>
 #include <complex>
 #include <functional>
 #include <pybind11/pybind11.h>
 #include <xxhash.hpp>
 
 namespace py = pybind11;
+namespace smf = ares::smf;
 
 /**
  * The base type for the complex data.
@@ -107,7 +109,8 @@ class SM {
      * Constructor.
      * @param configs The configurations for the SM device.
      */
-    explicit SM(const SMConfigs &configs);
+    explicit SM(const SMConfigs &configs)
+        : _configs(configs), _stream_sm(_build_stream_state_machine()) {}
 
     /**
      * Destructor.
@@ -281,6 +284,21 @@ class SM {
     bool _gps_configured = false;
     bool _gps_timestamps = false;
     std::exception_ptr py_exception = nullptr;
+
+    enum StreamStates : size_t {
+        CONFIGURATION = 0,
+        WAIT_UNTIL_TIME = 1,
+        COLLECT = 2,
+        DONE = 3,
+    };
+
+    using StreamState = smf::state<StreamStates, int, 4>;
+    using StreamStateMachine = smf::state_machine<StreamStates, int, 4>;
+    using StreamStateArray = std::array<const StreamState, 4>;
+
+    static StreamStateMachine _build_stream_state_machine();
+
+    StreamStateMachine _stream_sm;
 
     std::tuple<int, int, int> firmware_version_released() const;
     SmDiagnostics diagnostic_info_released() const;
