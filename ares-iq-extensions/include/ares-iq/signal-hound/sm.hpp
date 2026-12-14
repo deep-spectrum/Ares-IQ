@@ -298,6 +298,22 @@ class SM {
 
     static StreamStateMachine _build_stream_state_machine();
 
+    static void configuration_entry(StreamStateMachine &o);
+    static smf::state_result configuration_run(StreamStateMachine &o);
+    static void configuration_exit(StreamStateMachine &o);
+
+    static void wait_until_time_entry(StreamStateMachine &o);
+    static smf::state_result wait_until_time_run(StreamStateMachine &o);
+    static void wait_until_time_exit(StreamStateMachine &o);
+
+    static void collect_entry(StreamStateMachine &o);
+    static smf::state_result collect_run(StreamStateMachine &o);
+    static void collect_exit(StreamStateMachine &o);
+
+    static void done_entry(StreamStateMachine &o);
+    static smf::state_result done_run(StreamStateMachine &o);
+    static void done_exit(StreamStateMachine &o);
+
     StreamStateMachine _stream_sm;
 
     std::tuple<int, int, int> firmware_version_released() const;

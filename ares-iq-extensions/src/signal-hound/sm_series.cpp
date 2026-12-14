@@ -260,8 +260,31 @@ double SM::reference_level() const {
 
 SM::StreamStateMachine SM::_build_stream_state_machine() {
     const StreamStateArray stream_states = {
-        StreamState{.id = CONFIGURATION}, StreamState{.id = WAIT_UNTIL_TIME},
-        StreamState{.id = COLLECT}, StreamState{.id = DONE}};
+        StreamState{
+            .id = CONFIGURATION,
+            .entry = configuration_entry,
+            .run = configuration_run,
+            .exit = configuration_exit,
+        },
+        StreamState{
+            .id = WAIT_UNTIL_TIME,
+            .entry = wait_until_time_entry,
+            .run = wait_until_time_run,
+            .exit = wait_until_time_exit,
+        },
+        StreamState{
+            .id = COLLECT,
+            .entry = collect_entry,
+            .run = collect_run,
+            .exit = collect_exit,
+        },
+        StreamState{
+            .id = DONE,
+            .entry = done_entry,
+            .run = done_run,
+            .exit = done_exit,
+        },
+    };
 
     return StreamStateMachine(stream_states);
 }
