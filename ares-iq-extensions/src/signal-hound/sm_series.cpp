@@ -15,7 +15,6 @@
 #include <ares/allocators/page_allocator.hpp>
 #include <ares/logging/log.hpp>
 #include <ares/mntpoint/mntpoint.hpp>
-#include <ares/pyutil.hpp>
 #include <capture-progress/monitor.hpp>
 #include <capture-progress/progress.hpp>
 #include <cassert>
@@ -52,7 +51,6 @@ static int open_fd(const char *file, bool direct) {
 static int close_fd(int fd) { return close(fd); }
 }
 
-// static const size_t PAGE_SIZE = sysconf(_SC_PAGESIZE);
 constexpr double ns_per_sec = 1e9;
 
 #define SM_API_CALL_TRACE(api_call_) api_call_, #api_call_
@@ -68,6 +66,90 @@ static void check_sm_status(SmStatus status, const std::string &caller) {
 SM::~SM() {
     // Don't want to release the GIL in destructors
     close_released();
+}
+
+void SM::set_center_frequency(double cf) const {
+    py::gil_scoped_release release;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    if (std::isnan(cf)) {
+        throw std::invalid_argument("Center frequency is NaN");
+    }
+
+    // todo: Write API that will throw an exception if code is negative and give
+    // a warning if the error code is positive. 0 requires no action
+    SM_API_CALL(smSetIQCenterFreq(fd, cf));
+}
+
+double SM::get_center_frequency() const {
+    py::gil_scoped_release release;
+    double ret;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    SM_API_CALL(smGetIQCenterFreq(fd, &ret));
+
+    return ret;
+}
+
+void SM::set_bandwidth(double bw) const {
+    py::gil_scoped_release release;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    if (std::isnan(bw)) {
+        throw std::invalid_argument("Bandwidth is NaN");
+    }
+
+    SM_API_CALL(smSetIQBandwidth(fd, smFalse, bw));
+}
+
+double SM::get_bandwidth() const {
+    py::gil_scoped_release release;
+    double ret, sample_rate;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    SM_API_CALL(smGetIQParameters(fd, &sample_rate, &ret));
+    LOG_DBG("Sample rate: %f Hz", sample_rate);
+
+    return ret;
+}
+
+void SM::set_reference_level(double ref_lvl) const {
+    py::gil_scoped_release release;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    if (std::isnan(ref_lvl)) {
+        throw std::invalid_argument("Reference level is NaN");
+    }
+
+    SM_API_CALL(smSetRefLevel(fd, ref_lvl));
+}
+
+double SM::get_reference_level() const {
+    py::gil_scoped_release release;
+    double ret;
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    SM_API_CALL(smGetRefLevel(fd, &ret));
+
+    return ret;
 }
 
 py::tuple SM::capture_iq(double center, double bw, uint64_t capture_size,
@@ -1200,7 +1282,7 @@ bool SM::wait_for_ubx_response_released(
             continue;
         }
 
-        std::vector<uint8_t> dbg_buf(nmea, nmea + nmealen);
+        std::vector dbg_buf(nmea, nmea + nmealen);
         LOG_DBG_HEXDUMP(dbg_buf, dbg_buf.size(), "Received data");
         parse_ubx_msg(nmea, nmealen, msg_list);
         LOG_DBG("Messages found: %d", msg_list.size());

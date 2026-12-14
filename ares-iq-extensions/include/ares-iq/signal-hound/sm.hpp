@@ -117,6 +117,13 @@ class SM {
      */
     ~SM();
 
+    void set_center_frequency(double cf) const;
+    [[nodiscard]] double get_center_frequency() const;
+    void set_bandwidth(double bw) const;
+    [[nodiscard]] double get_bandwidth() const;
+    void set_reference_level(double ref_lvl) const;
+    [[nodiscard]] double get_reference_level() const;
+
     /**
      * Capture IQ data.
      * @param[in] center The center frequency in Hz.
