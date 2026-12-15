@@ -103,7 +103,7 @@ struct StartTime {
  * @class SM
  * The base class for SM devices. This should be wrapped with Python.
  */
-class SM {
+class SMOld {
   public:
     /**
      * Constructor.

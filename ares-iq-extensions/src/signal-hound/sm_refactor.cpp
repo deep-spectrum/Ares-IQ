@@ -108,6 +108,11 @@ void SM::close() {
     _close_released();
 }
 
+bool SM::gps_sync(const SmGPSState &target_state, int64_t timeout_s) {
+    py::gil_scoped_release release;
+    return _gps_sync_released(target_state, timeout_s);
+}
+
 // End of public API
 
 void SM::_set_center_frequency_released(double cf) const {
@@ -319,6 +324,59 @@ void SM::_close_released() {
     }
 }
 
+bool SM::_gps_sync_released(const SmGPSState &target_state, int64_t timeout_s) {
+    bool locked, timeout = timeout_s < INT64_C(0);
+    int64_t time_elapsed;
+
+    if (target_state == smGPSStateNotPresent) {
+        throw std::invalid_argument(
+            "NOT_PRESENT is an invalid state to sync to.");
+    }
+
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    auto now = std::chrono::steady_clock::now;
+    auto start_time = now();
+    do {
+        locked = _acquire_gps_lock_target_state_released(target_state);
+        if (!locked) {
+            std::this_thread::sleep_for(1s);
+        }
+        time_elapsed =
+            std::chrono::duration_cast<std::chrono::seconds>(now() - start_time)
+                .count();
+    } while (!locked && (!timeout || time_elapsed < timeout_s));
+
+    return locked;
+}
+
+bool SM::_acquire_gps_lock_target_state_released(
+    const SmGPSState &target_state) {
+    SmGPSState state;
+
+    SM_API_CALL(smGetGPSState, _fd, &state);
+
+    if (_check_python_signals()) {
+        LOG_INF("Python exception raised");
+        std::rethrow_exception(_py_exception);
+    }
+
+    return state >= target_state;
+}
+
+void SM::_abort_measurements_released() const {
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    LOG_DBG("Aborting measurements");
+    _log_mode();
+
+    SM_API_CALL(smAbort, _fd);
+}
+
 bool SM::_is_networked() const {
     bool ret;
 
@@ -378,6 +436,18 @@ void SM::_log_mode() const {
         break;
     }
     }
+}
+
+bool SM::_check_python_signals() {
+    py::gil_scoped_acquire acquire;
+    bool ret = false;
+
+    if (PyErr_CheckSignals() != 0) {
+        _py_exception = std::make_exception_ptr(py::error_already_set());
+        ret = true;
+    }
+
+    return ret;
 }
 
 void SM::_throw_api_exception(const std::stringstream &ss) {

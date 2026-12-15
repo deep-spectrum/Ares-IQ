@@ -20,7 +20,6 @@
 #include <ares/smf/smf.hpp>
 #include <ares/synchronization/shared_flag.hpp>
 #include <complex>
-#include <functional>
 #include <pybind11/pybind11.h>
 #include <xxhash.hpp>
 
@@ -162,7 +161,11 @@ class SM {
     void abort_measurements() const;
 
     // IQ data collection
+    py::dict stream_iq_data(const StreamParameters &params);
+    py::tuple capture_iq(const py::kwargs &kwargs);
+
   private:
+    // attributes
     int _fd = -1;
     SMConfigs _configs;
     bool _open = false;
@@ -170,31 +173,45 @@ class SM {
     bool _gps_timestamps = false;
     std::exception_ptr _py_exception = nullptr;
 
+    // private setters
     void _set_center_frequency_released(double cf) const;
     void _set_bandwidth_released(double bw, bool sw_filter) const;
     void _set_reference_level_released(double ref) const;
 
+    // private getters
     double _get_center_frequency_released() const;
     std::tuple<double, double> _get_bandwidth_released() const;
     double _get_reference_released() const;
     SmGpsInfo _get_gps_info_released(bool refresh) const;
 
+    // Private diagnostic stuff
     std::tuple<int, int, int> _firmware_version_released() const;
     SmDiagnostics _diagnostic_info_released() const;
     double _network_speed_test_released(double duration) const;
     SmSFPDiagnostics _network_diagnostics_released() const;
 
+    // Private link control
     void _open_networked_device_released();
     void _open_serial_device_released();
     void _open_released();
     void _close_released();
 
+    // Private GPS stuff
+    bool _gps_sync_released(const SmGPSState &target_state, int64_t timeout_s);
+    bool
+    _acquire_gps_lock_target_state_released(const SmGPSState &target_state);
+
+    // Private SM utilities
+    void _abort_measurements_released() const;
+
+    // Private general utilities
     bool _is_networked() const;
     void _log_mode() const;
+    bool _check_python_signals();
 
+    // SM API error handlers
     static void _throw_api_exception(const std::stringstream &ss);
     static void _warn_api_usage(const std::stringstream &ss);
-
     template <typename... Args>
     void _check_sm_result(SmStatus code, const char *api,
                           Args &&...args) const {
