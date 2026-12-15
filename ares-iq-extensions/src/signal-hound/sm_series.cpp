@@ -97,7 +97,7 @@ double SM::get_center_frequency() const {
     return ret;
 }
 
-void SM::set_bandwidth(double bw) const {
+void SM::set_bandwidth(double bw, bool sw_filter) const {
     py::gil_scoped_release release;
 
     if (!_open) {
@@ -108,7 +108,9 @@ void SM::set_bandwidth(double bw) const {
         throw std::invalid_argument("Bandwidth is NaN");
     }
 
-    SM_API_CALL(smSetIQBandwidth(fd, smFalse, bw));
+    SmBool filter = sw_filter ? smTrue : smFalse;
+
+    SM_API_CALL(smSetIQBandwidth(fd, filter, bw));
 }
 
 double SM::get_bandwidth() const {

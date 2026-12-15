@@ -117,9 +117,17 @@ class SM {
      */
     ~SM();
 
+    /**
+     * Set the center frequency.
+     *
+     * @param[in] cf The new center frequency in Hz.
+     *
+     * @throws todo
+     */
     void set_center_frequency(double cf) const;
+
     [[nodiscard]] double get_center_frequency() const;
-    void set_bandwidth(double bw) const;
+    void set_bandwidth(double bw, bool sw_filter) const;
     [[nodiscard]] double get_bandwidth() const;
     void set_reference_level(double ref_lvl) const;
     [[nodiscard]] double get_reference_level() const;
@@ -297,11 +305,14 @@ class SM {
         WAIT_UNTIL_TIME = 1,
         COLLECT = 2,
         DONE = 3,
+
+        INVALID_STATE
     };
 
-    using StreamState = smf::state<StreamStates, int, 4>;
-    using StreamStateMachine = smf::state_machine<StreamStates, int, 4>;
-    using StreamStateArray = std::array<const StreamState, 4>;
+    using StreamState = smf::state<StreamStates, int, INVALID_STATE>;
+    using StreamStateMachine =
+        smf::state_machine<StreamStates, int, INVALID_STATE>;
+    using StreamStateArray = std::array<const StreamState, INVALID_STATE>;
 
     static StreamStateMachine _build_stream_state_machine();
 

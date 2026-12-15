@@ -1,0 +1,203 @@
+/**
+ * @file sm_refactor.hpp
+ *
+ * @brief
+ *
+ * @date 12/15/26
+ *
+ * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
+ */
+
+#ifndef ARES_SM_HPP
+#define ARES_SM_HPP
+
+#include <ares-iq/common.hpp>
+#include <ares-iq/signal-hound/sm/sm_api.hpp>
+#include <ares-iq/signal-hound/sm_configs.hpp>
+#include <ares-iq/signal-hound/sm_diagnostics.hpp>
+#include <ares-iq/signal-hound/ubx_msg.hpp>
+#include <ares/data-structures/queue.hpp>
+#include <ares/smf/smf.hpp>
+#include <complex>
+#include <functional>
+#include <pybind11/pybind11.h>
+#include <xxhash.hpp>
+
+namespace py = pybind11;
+namespace smf = ares::smf;
+
+/**
+ * The base type for the complex data.
+ */
+#define SH_COMPLEX_TEMPLATE_TYPE float
+
+/**
+ * @struct SmGpsInfo
+ * GPS information from the SM device.
+ */
+struct SmGpsInfo {
+    /**
+     * .
+     */
+    SmGpsInfo() = default;
+
+    /**
+     * Number of seconds since epoch as reported by the GPS NMEA sentences. Last
+     * reported value by the GPS. If the GPS is not locked, this value will be
+     * set to zero.
+     */
+    int64_t sec_since_epoch = 0;
+
+    /**
+     * Latitude in decimal degrees. If the GPS is not locked, this value will be
+     * set to zero.
+     */
+    double latitude = 0.0;
+
+    /**
+     * Longitude in decimal degrees. If the GPS is not locked, this value will
+     * be set to zero.
+     */
+    double longitude = 0.0;
+
+    /**
+     * Altitude in meters. If the GPS is not locked, this value will be set to
+     * zero.
+     */
+    double altitude = 0.0;
+
+    /**
+     * Flag indicating that the GPS data has been updated.
+     */
+    bool updated = false;
+
+    /**
+     * Chunk index the GPS entry is associated with.
+     * @note This is for internal use with the stream API.
+     */
+    int64_t chunk = 0;
+
+    /**
+     * Capture index the GPS entry is associated with.
+     * @note This is for internal use with the stream API.
+     */
+    size_t capture = 0;
+};
+
+/**
+ * @struct StartTime
+ * Timeval specification.
+ */
+struct StartTime {
+    /**
+     * Seconds since epoch.
+     */
+    int64_t seconds = 0;
+
+    /**
+     * Microseconds.
+     */
+    int64_t microseconds = 0;
+};
+
+class SM {
+    using complex_t = std::complex<SH_COMPLEX_TEMPLATE_TYPE>;
+
+  public:
+    explicit SM(const SMConfigs &configs);
+    ~SM();
+
+    // setters
+    void set_center_frequency(double cf) const;
+    void set_bandwidth(double bw, bool sw_filter) const;
+    void set_reference_level(double ref_lvl) const;
+
+    // getters
+    [[nodiscard]] double get_center_frequency() const;
+    [[nodiscard]] std::tuple<double, double> get_bandwidth() const;
+    [[nodiscard]] double get_reference_level() const;
+    [[nodiscard]] SMConfigs get_configs() const;
+    [[nodiscard]] SmGpsInfo get_gps_info(bool refresh) const;
+
+    // Diagnostics
+    std::tuple<int, int, int> firmware_version() const;
+    SmDiagnostics diagnostic_info() const;
+    double network_speed_test(double duration) const;
+    SmSFPDiagnostics network_diagnostic_info() const;
+
+    // Link control
+    void open();
+    void close();
+
+    bool gps_sync(const SmGPSState &target_state, int64_t timeout_s);
+    void enable_gps_timestamping(bool enable, bool wait_disciplined,
+                                 int64_t lock_timeout);
+
+    void abort_measurements() const;
+    py::dict get_gps_module_info(const std::chrono::seconds &timeout) const;
+
+  private:
+    int _fd = -1;
+    SMConfigs _configs;
+    bool _open = false;
+    bool _gps_configured = false;
+    bool _gps_timestamps = false;
+    std::exception_ptr _py_exception = nullptr;
+
+    void _set_center_frequency_released(double cf) const;
+    void _set_bandwidth_released(double bw, bool sw_filter) const;
+    void _set_reference_level_released(double ref) const;
+
+    double _get_center_frequency_released() const;
+    std::tuple<double, double> _get_bandwidth_released() const;
+    double _get_reference_released() const;
+    SmGpsInfo _get_gps_info_released(bool refresh) const;
+
+    std::tuple<int, int, int> _firmware_version_released() const;
+    SmDiagnostics _diagnostic_info_released() const;
+    double _network_speed_test_released(double duration) const;
+    SmSFPDiagnostics _network_diagnostics_released() const;
+
+    void _open_networked_device_released();
+    void _open_serial_device_released();
+    void _open_released();
+    void _close_released();
+
+    bool _is_networked() const;
+
+    static void _throw_api_exception(const std::stringstream &ss);
+    static void _warn_api_usage(const std::stringstream &ss);
+
+    template <typename... Args>
+    void _check_sm_result(SmStatus code, const char *api,
+                          Args &&...args) const {
+        if (code == smNoError) {
+            return;
+        }
+
+        std::stringstream ss;
+        ss << api << "(";
+
+        if constexpr (sizeof...(Args) > 0) {
+            size_t i = 0;
+            auto process = [&](auto &&item) {
+                ss << item;
+                if ((++i) < sizeof...(Args)) {
+                    ss << ", ";
+                }
+            };
+
+            (process(std::forward<Args>(args)), ...);
+        }
+
+        ss << "): " << smGetErrorString(code);
+
+        if (code < smNoError) {
+            _throw_api_exception(ss);
+        } else {
+            _warn_api_usage(ss);
+        }
+    }
+};
+
+#endif // ARES_SM_HPP

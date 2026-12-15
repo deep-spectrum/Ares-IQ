@@ -1,11 +1,14 @@
 cmake_minimum_required(VERSION 3.15)
 project(${SKBUILD_PROJECT_NAME}
         VERSION ${SKBUILD_PROJECT_VERSION}
-        LANGUAGES CXX)
+        LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20 CACHE STRING "C++ version selection")  # or 11, 14, 17, 20
 set(CMAKE_CXX_STANDARD_REQUIRED ON)  # optional, ensure standard is supported
 set(CMAKE_CXX_EXTENSIONS OFF)  # optional, keep compiler extensions off
+
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(MIN_UBUNTU_VERSION "18")
 set(MAX_UBUNTU_VERSION "24")
@@ -52,16 +55,6 @@ include_directories(
 )
 
 # ares_iq_ext package
-set(SM_API_SRC_FILES
-		src/signal-hound/bindings.cpp
-		src/signal-hound/sm_configs.cpp
-		src/signal-hound/sm_device.cpp
-		src/signal-hound/sm_diagnostics.cpp
-		src/signal-hound/sm_exceptions.cpp
-		src/signal-hound/sm_series.cpp
-		src/signal-hound/ubx_msg.cpp
-		src/signal-hound/sm_utils.cpp
-)
 set(PACKAGE_NAME ares_iq_ext)
 python_package(src/${PACKAGE_NAME} DESTINATION ${PACKAGE_NAME})
 python_module(_usrp src/usrp/usrp.cpp
@@ -73,9 +66,25 @@ python_module(_core src/core.cpp
 		DESTINATION ${PACKAGE_NAME}
 		DEFINITIONS VERSION_INFO=${PROJECT_VERSION}
 )
+
+set(SM_API_SRC_FILES
+		src/signal-hound/bindings.cpp
+		src/signal-hound/sm_configs.cpp
+		src/signal-hound/sm_device.cpp
+		src/signal-hound/sm_diagnostics.cpp
+		src/signal-hound/sm_exceptions.cpp
+		src/signal-hound/ubx_msg.cpp
+		src/signal-hound/sm_utils.cpp
+		src/signal-hound/sm_refactor.cpp
+		src/signal-hound/posix_utils.c
+)
+set(SM_API_DEFS
+	_GNU_SOURCE
+)
 python_module(_sh_sm_series ${SM_API_SRC_FILES}
 		DESTINATION ${PACKAGE_NAME}/signal_hound
 		DEPENDENCIES capture_progress logging ares_data_structures ares_allocators ares_mount_point xxhash_cpp ares_state_machine_framework
 		LIBS capture_progress ${SM_API_LIBS} logging ares_data_structures ares_allocators ares_mount_point xxhash_cpp ares_state_machine_framework
 		INSTALL_LIBS ${SM_API_LIBS}
+		DEFINITIONS ${SM_API_DEFS}
 )
