@@ -18,6 +18,7 @@
 #include <ares-iq/signal-hound/ubx_msg.hpp>
 #include <ares/data-structures/queue.hpp>
 #include <ares/smf/smf.hpp>
+#include <ares/synchronization/shared_flag.hpp>
 #include <complex>
 #include <functional>
 #include <pybind11/pybind11.h>
@@ -102,6 +103,28 @@ struct StartTime {
 
 class SM {
     using complex_t = std::complex<SH_COMPLEX_TEMPLATE_TYPE>;
+
+    struct RawCapture {
+        std::vector<SH_COMPLEX_TEMPLATE_TYPE> buf;
+        SmGpsInfo gps_info = {};
+        int64_t timestamp = 0;
+        int32_t chunk_id = 0;
+    };
+
+    struct RecordingMetadata {
+        std::chrono::steady_clock::duration write_duration;
+        uint64_t total_captures = 0;
+        ares::SharedFlag save_failed;
+        ares::SharedFlag signal_received;
+        std::vector<SmGpsInfo> gps_updates;
+        std::vector<xxh::hash64_t> iq_hash;
+        xxh::hash64_t ts_hash;
+    };
+
+    struct StreamDiagnostics {
+        size_t padding_written;
+        size_t data_bytes_written = 0;
+    };
 
   public:
     explicit SM(const SMConfigs &configs);

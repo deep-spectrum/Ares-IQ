@@ -79,12 +79,21 @@ set(SM_API_SRC_FILES
 		src/signal-hound/posix_utils.c
 )
 set(SM_API_DEFS
-	_GNU_SOURCE
+		_GNU_SOURCE
+)
+set(SM_API_DEPENDENCIES
+		capture_progress
+		logging
+		ares_data_structures
+		ares_allocators
+		ares_mount_point
+		xxhash_cpp
+		ares_synchronization
 )
 python_module(_sh_sm_series ${SM_API_SRC_FILES}
 		DESTINATION ${PACKAGE_NAME}/signal_hound
-		DEPENDENCIES capture_progress logging ares_data_structures ares_allocators ares_mount_point xxhash_cpp ares_state_machine_framework
-		LIBS capture_progress ${SM_API_LIBS} logging ares_data_structures ares_allocators ares_mount_point xxhash_cpp ares_state_machine_framework
+		DEPENDENCIES ${SM_API_DEPENDENCIES}
+		LIBS ${SM_API_LIBS} ${SM_API_DEPENDENCIES}
 		INSTALL_LIBS ${SM_API_LIBS}
 		DEFINITIONS ${SM_API_DEFS}
 )
