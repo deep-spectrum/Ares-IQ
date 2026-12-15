@@ -152,13 +152,16 @@ class SM {
     void open();
     void close();
 
+    // GPS stuff
     bool gps_sync(const SmGPSState &target_state, int64_t timeout_s);
     void enable_gps_timestamping(bool enable, bool wait_disciplined,
                                  int64_t lock_timeout);
-
-    void abort_measurements() const;
     py::dict get_gps_module_info(const std::chrono::seconds &timeout) const;
 
+    // SM utilities
+    void abort_measurements() const;
+
+    // IQ data collection
   private:
     int _fd = -1;
     SMConfigs _configs;
@@ -187,6 +190,7 @@ class SM {
     void _close_released();
 
     bool _is_networked() const;
+    void _log_mode() const;
 
     static void _throw_api_exception(const std::stringstream &ss);
     static void _warn_api_usage(const std::stringstream &ss);

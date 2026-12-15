@@ -12,6 +12,7 @@
 #include <ares-iq/signal-hound/sm.hpp>
 #include <ares-iq/signal-hound/sm_device.hpp>
 #include <ares-iq/signal-hound/sm_exceptions.hpp>
+#include <ares-iq/signal-hound/sm_logging.hpp>
 #include <ares-iq/signal-hound/sm_utils.hpp>
 #include <ares/logging/log.hpp>
 #include <pybind11/functional.h>

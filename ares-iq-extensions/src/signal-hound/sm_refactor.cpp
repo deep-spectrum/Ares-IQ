@@ -308,7 +308,7 @@ void SM::_open_released() {
 
     _open = true;
 
-    // todo log mode
+    _log_mode();
 }
 
 void SM::_close_released() {
@@ -338,6 +338,46 @@ bool SM::_is_networked() const {
     }
 
     return ret;
+}
+
+void SM::_log_mode() const {
+    SmMode mode;
+    SM_API_CALL(smGetCurrentMode, _fd, &mode);
+
+    switch (mode) {
+    case smModeIdle: {
+        LOG_INF("Current Mode: Idle");
+        break;
+    }
+    case smModeSweeping: {
+        LOG_INF("Current Mode: Sweeping");
+        break;
+    }
+    case smModeRealTime: {
+        LOG_INF("Current Mode: Realtime");
+        break;
+    }
+    case smModeIQStreaming: {
+        LOG_INF("Current Mode: IQ Streaming");
+        break;
+    }
+    case smModeIQSegmentedCapture: {
+        LOG_INF("Current Mode: IQ Segment Capture");
+        break;
+    }
+    case smModeIQSweepList: {
+        LOG_INF("Current Mode: IQ sweep list");
+        break;
+    }
+    case smModeAudio: {
+        LOG_INF("Current Mode: Audio");
+        break;
+    }
+    default: {
+        LOG_ERR("Unknown mode");
+        break;
+    }
+    }
 }
 
 void SM::_throw_api_exception(const std::stringstream &ss) {
