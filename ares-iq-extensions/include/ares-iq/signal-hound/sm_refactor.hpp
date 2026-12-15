@@ -19,6 +19,7 @@
 #include <ares/data-structures/queue.hpp>
 #include <ares/smf/smf.hpp>
 #include <ares/synchronization/shared_flag.hpp>
+#include <chrono>
 #include <complex>
 #include <pybind11/pybind11.h>
 #include <xxhash.hpp>
@@ -125,6 +126,11 @@ class SM {
         size_t data_bytes_written = 0;
     };
 
+    inline static auto steady_now = std::chrono::steady_clock::now;
+    inline static auto system_now = std::chrono::system_clock::now;
+    inline static auto high_precision_now =
+        std::chrono::high_resolution_clock::now;
+
   public:
     explicit SM(const SMConfigs &configs);
     ~SM();
@@ -198,8 +204,19 @@ class SM {
 
     // Private GPS stuff
     bool _gps_sync_released(const SmGPSState &target_state, int64_t timeout_s);
+    bool _acquire_gps_lock_target_state_released(const SmGPSState &target);
+    void _enable_gps_timestamping_released(bool enable, bool wait_disciplined,
+                                           int64_t lock_timeout);
+    void _gps_sync_throw_released(const SmGPSState &target, int64_t timeout_s);
+    static void _log_gps_state(SmGPSState state);
+    void
+    _get_gps_module_info_released(UbxMsg &response,
+                                  const std::chrono::seconds &timeout) const;
     bool
-    _acquire_gps_lock_target_state_released(const SmGPSState &target_state);
+    _wait_for_ubx_response_released(UbxMsg &response, UbxMsgType type,
+                                    const std::chrono::seconds &timeout) const;
+    static bool _find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
+                                           UbxMsg &response, UbxMsgType type);
 
     // Private SM utilities
     void _abort_measurements_released() const;

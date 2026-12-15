@@ -113,6 +113,37 @@ bool SM::gps_sync(const SmGPSState &target_state, int64_t timeout_s) {
     return _gps_sync_released(target_state, timeout_s);
 }
 
+void SM::enable_gps_timestamping(bool enable, bool wait_disciplined,
+                                 int64_t lock_timeout) {
+    py::gil_scoped_release release;
+    _enable_gps_timestamping_released(enable, wait_disciplined, lock_timeout);
+}
+
+#define LOCAL_SCOPE() for (int __i = 0; __i == 0; __i = 1)
+
+py::dict SM::get_gps_module_info(const std::chrono::seconds &timeout) const {
+    UbxMsg response;
+    UbxMonVerPayload payload;
+
+    LOCAL_SCOPE() {
+        py::gil_scoped_release release;
+        _get_gps_module_info_released(response, timeout);
+        parse_ubx_mon_ver(response, payload);
+    }
+
+    py::dict ret;
+    ret["sw_version"] = payload.sw_version;
+    ret["hw_version"] = payload.hw_version;
+    ret["extensions"] = payload.extension;
+
+    return ret;
+}
+
+void SM::abort_measurements() const {
+    py::gil_scoped_release release;
+    _abort_measurements_released();
+}
+
 // End of public API
 
 void SM::_set_center_frequency_released(double cf) const {
@@ -337,23 +368,21 @@ bool SM::_gps_sync_released(const SmGPSState &target_state, int64_t timeout_s) {
         throw SmException(SmException::NOT_OPEN);
     }
 
-    auto now = std::chrono::steady_clock::now;
-    auto start_time = now();
+    auto start_time = steady_now();
     do {
         locked = _acquire_gps_lock_target_state_released(target_state);
         if (!locked) {
             std::this_thread::sleep_for(1s);
         }
-        time_elapsed =
-            std::chrono::duration_cast<std::chrono::seconds>(now() - start_time)
-                .count();
+        time_elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                           steady_now() - start_time)
+                           .count();
     } while (!locked && (!timeout || time_elapsed < timeout_s));
 
     return locked;
 }
 
-bool SM::_acquire_gps_lock_target_state_released(
-    const SmGPSState &target_state) {
+bool SM::_acquire_gps_lock_target_state_released(const SmGPSState &target) {
     SmGPSState state;
 
     SM_API_CALL(smGetGPSState, _fd, &state);
@@ -363,7 +392,164 @@ bool SM::_acquire_gps_lock_target_state_released(
         std::rethrow_exception(_py_exception);
     }
 
-    return state >= target_state;
+    return state >= target;
+}
+
+void SM::_enable_gps_timestamping_released(bool enable, bool wait_disciplined,
+                                           int64_t lock_timeout) {
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    SmMode mode;
+    SM_API_CALL(smGetCurrentMode, _fd, &mode);
+    _log_mode();
+
+    if (mode != smModeIdle) {
+        LOG_ERR("Device must be idle");
+        throw SmException(SmException::NOT_IDLE);
+    }
+
+    if (!enable) {
+        LOG_INF("Disabling GPS timestamping");
+        SM_API_CALL(smSetGPSTimebaseUpdate, _fd, smFalse);
+        _gps_timestamps = false;
+        return;
+    }
+
+    LOG_INF("Enabling GPS timestamping");
+    SM_API_CALL(smSetGPSTimebaseUpdate, _fd, smFalse);
+    _gps_timestamps = true;
+
+    if (!_gps_configured) {
+        LOG_INF("Waiting for GPS lock");
+        _gps_sync_throw_released(smGPSStateLocked, lock_timeout);
+        LOG_INF("Setting GPS Platform model");
+        SM_API_CALL(smSetGPSPlatformModel, _fd, _configs.gps_model);
+        _gps_configured = true;
+    }
+
+    if (wait_disciplined) {
+        LOG_INF("Waiting for GPS disciplined timebase");
+        _gps_sync_throw_released(smGPSStateDisciplined, lock_timeout);
+    }
+}
+
+void SM::_gps_sync_throw_released(const SmGPSState &target, int64_t timeout_s) {
+    auto start = steady_now();
+    bool locked = _gps_sync_released(target, timeout_s);
+    auto end = steady_now();
+
+    if (!locked) {
+        throw SmException(SmException::NO_GPS_LOCK);
+    }
+
+    int64_t time_elapsed =
+        std::chrono::duration_cast<std::chrono::seconds>(end - start).count();
+    LOG_INF("Time taken to %s: %ld seconds",
+            target == smGPSStateLocked ? "acquire GPS lock"
+                                       : "GPS discipline oscillator",
+            time_elapsed);
+}
+
+void SM::_log_gps_state(SmGPSState state) {
+    static SmGPSState prev_state = smGPSStateNotPresent;
+    static int count = 0;
+
+    if (state == prev_state && count != 0) {
+        count = (count + 1) % 10;
+        return;
+    }
+
+    switch (state) {
+    case smGPSStateNotPresent:
+        LOG_DBG("Current GPS state: Not Present");
+        break;
+    case smGPSStateLocked:
+        LOG_DBG("Current GPS state: Locked");
+        break;
+    case smGPSStateDisciplined:
+        LOG_DBG("Current GPS state: Disciplined");
+        break;
+    default:
+        LOG_ERR("Invalid GPS state");
+        break;
+    }
+
+    prev_state = state;
+    count++;
+}
+
+void SM::_get_gps_module_info_released(
+    UbxMsg &response, const std::chrono::seconds &timeout) const {
+    UbxMsg msg = {
+        .type = MON_VER,
+    };
+
+    std::vector<uint8_t> ubx_msg;
+    build_ubx_msg(msg, ubx_msg);
+
+    LOG_DBG_HEXDUMP(ubx_msg, ubx_msg.size(), "Sending message");
+
+    SM_API_CALL(smWriteToGPS, _fd, ubx_msg.data(), ubx_msg.size());
+
+    if (!_wait_for_ubx_response_released(response, MON_VER, timeout)) {
+        throw TimeoutError("Timed out waiting for UBX-MON-VER response");
+    }
+
+    LOG_DBG_HEXDUMP(response.payload, response.payload.size(),
+                    "UBX-MON-VER Payload");
+    LOG_DBG("CK_A: 0x%02X, CK_B: 0x%02X", response.ck_a, response.ck_b);
+    LOG_DBG("Checksum bad: %s", response.bad_checksum ? "true" : "false");
+}
+
+bool SM::_wait_for_ubx_response_released(
+    UbxMsg &response, UbxMsgType type,
+    const std::chrono::seconds &timeout) const {
+    constexpr size_t nmea_buffer_size = 1024;
+    uint8_t nmea[nmea_buffer_size];
+    int nmealen;
+
+    auto timeout_time = steady_now() + timeout;
+    while (steady_now() < timeout_time) {
+        SmBool updated;
+        std::vector<UbxMsg> msg_list;
+        std::this_thread::sleep_for(100ms);
+        nmealen = nmea_buffer_size;
+
+        SM_API_CALL(smGetGPSInfo, _fd, smTrue, &updated, nullptr, nullptr,
+                    nullptr, nullptr, reinterpret_cast<char *>(nmea), &nmealen);
+
+        if (updated == smFalse) {
+            continue;
+        }
+
+        std::vector dbg_buf(nmea, nmea + nmealen);
+        LOG_DBG_HEXDUMP(dbg_buf, dbg_buf.size(), "Received data");
+        parse_ubx_msg(nmea, nmealen, msg_list);
+        LOG_DBG("Messages found: %d", msg_list.size());
+
+        if (_find_ubx_message_released(msg_list, response, type)) {
+            LOG_DBG("Message found");
+            return true;
+        }
+
+        LOG_DBG("Message not found");
+    }
+
+    return false;
+}
+
+bool SM::_find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
+                                    UbxMsg &response, UbxMsgType type) {
+    for (auto &m : msg_list) {
+        if (m.type == type) {
+            response = m;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SM::_abort_measurements_released() const {
