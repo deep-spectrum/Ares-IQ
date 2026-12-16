@@ -272,9 +272,9 @@ class SM {
                              StreamResults &results);
     void _stream_iq_data_run_released(const StreamParameters &params,
                                       StreamResults &results);
-    bool _stream_iq_capture_chunk_released(uint64_t captures_per_chunk,
+    bool _stream_iq_capture_chunk_released(uint64_t captures,
                                            stream_q &capture_q,
-                                           int64_t chunk_id);
+                                           int64_t chunk_id) const;
     void _stream_iq_save_data(const StreamParameters &params,
                               StreamResults &results, stream_q &capture_q);
 

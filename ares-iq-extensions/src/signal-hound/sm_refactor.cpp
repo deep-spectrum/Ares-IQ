@@ -834,6 +834,44 @@ void SM::_stream_iq_data_run_released(const StreamParameters &params,
     results.oom = memory_monitor.out_of_memory();
 }
 
+bool SM::_stream_iq_capture_chunk_released(uint64_t captures,
+                                           stream_q &capture_q,
+                                           int64_t chunk_id) const {
+    int sample_loss;
+    bool sample_loss_ = false;
+    uint32_t samples_per_capture = _configs.samples_per_capture;
+    SmBool updated;
+
+    for (uint64_t i = 0; i < captures; i++) {
+        // TODO: Pre-allocate captures and capture vectors
+        auto capture = std::make_unique<RawCapture>();
+        capture->buf.resize(samples_per_capture * 2);
+
+        // Results not checked for performance purposes. TODO: Need to profile
+        // the difference between checks and no checks...
+        (void)smGetGPSInfo(
+            _fd, smFalse, &updated, &capture->gps_info.sec_since_epoch,
+            &capture->gps_info.latitude, &capture->gps_info.longitude,
+            &capture->gps_info.altitude, nullptr, nullptr);
+        (void)smGetIQ(_fd, capture->buf.data(),
+                      static_cast<int>(samples_per_capture), nullptr, 0,
+                      &capture->timestamp, smFalse, &sample_loss, nullptr);
+
+        capture->gps_info.updated =
+            updated == smTrue && capture->gps_info.sec_since_epoch != 0;
+        capture->gps_info.chunk = chunk_id;
+        capture->gps_info.capture = i;
+        capture->chunk_id = chunk_id;
+        capture_q.put(std::move(capture));
+        if (sample_loss == SM_TRUE) {
+            LOG_WRN("SM API dropping samples");
+            sample_loss_ = true;
+        }
+    }
+
+    return sample_loss_;
+}
+
 bool SM::_is_networked() const {
     bool ret;
 
