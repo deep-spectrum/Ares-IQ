@@ -125,17 +125,10 @@ void SM::enable_gps_timestamping(bool enable, bool wait_disciplined,
     _enable_gps_timestamping_released(enable, wait_disciplined, lock_timeout);
 }
 
-#define LOCAL_SCOPE() for (int __i = 0; __i == 0; __i = 1)
-
 py::dict SM::get_gps_module_info(const std::chrono::seconds &timeout) const {
-    UbxMsg response;
     UbxMonVerPayload payload;
 
-    LOCAL_SCOPE() {
-        py::gil_scoped_release release;
-        _get_gps_module_info_released(response, timeout);
-        parse_ubx_mon_ver(response, payload);
-    }
+    _get_gps_module_info(timeout, payload);
 
     py::dict ret;
     ret["sw_version"] = payload.sw_version;
@@ -467,6 +460,15 @@ void SM::_log_gps_state(SmGPSState state) {
 
     prev_state = state;
     count++;
+}
+
+void SM::_get_gps_module_info(const std::chrono::seconds &timeout,
+                              UbxMonVerPayload &payload) const {
+    py::gil_scoped_release release;
+    UbxMsg response;
+
+    _get_gps_module_info_released(response, timeout);
+    parse_ubx_mon_ver(response, payload);
 }
 
 void SM::_get_gps_module_info_released(

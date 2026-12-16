@@ -132,7 +132,7 @@ class SM {
         std::chrono::high_resolution_clock::now;
 
   public:
-    explicit SM(const SMConfigs &configs);
+    explicit SM(const SMConfigs &configs) : _configs(configs) {}
     ~SM();
 
     // setters
@@ -209,6 +209,8 @@ class SM {
                                            int64_t lock_timeout);
     void _gps_sync_throw_released(const SmGPSState &target, int64_t timeout_s);
     static void _log_gps_state(SmGPSState state);
+    void _get_gps_module_info(const std::chrono::seconds &timeout,
+                              UbxMonVerPayload &payload) const;
     void
     _get_gps_module_info_released(UbxMsg &response,
                                   const std::chrono::seconds &timeout) const;
