@@ -12,6 +12,7 @@
 #include <ares-iq/signal-hound/sm_exceptions.hpp>
 #include <ares-iq/signal-hound/sm_refactor.hpp>
 #include <ares/allocators/page_allocator.hpp>
+#include <ares/assert.h>
 #include <ares/logging/log.hpp>
 #include <ares/mntpoint/mntpoint.hpp>
 #include <capture-progress/monitor.hpp>
@@ -38,6 +39,44 @@ using namespace std::chrono_literals;
 LOG_MODULE_REGISTER(sm_logger);
 
 constexpr double ns_per_sec = 1e9;
+constexpr const char *kw_verbose = "verbose";
+constexpr const char *kw_cf = "center_frequency";
+constexpr const char *kw_bw = "bandwidth";
+constexpr const char *kw_sw_filter = "software_filter";
+constexpr const char *kw_decimation = "decimation";
+constexpr const char *kw_ref_lvl = "reference_level";
+constexpr const char *kw_silent = "silent";
+
+namespace {
+class VerboseOperation {
+    // TODO: Refactor logging so this functionality is supported?
+    bool _verbose = false;
+
+  public:
+    VerboseOperation() = delete;
+    VerboseOperation(const VerboseOperation &) = delete;
+
+    explicit VerboseOperation(const py::kwargs &kwargs) {
+        if (kwargs.contains(kw_verbose) && kwargs[kw_verbose].cast<bool>()) {
+            _verbose = true;
+            SAVE_LOG_LEVEL_AND_OVERRIDE(LOG_LEVEL_INFO);
+        }
+    }
+
+    explicit VerboseOperation(bool verbose) {
+        if (verbose) {
+            _verbose = true;
+            SAVE_LOG_LEVEL_AND_OVERRIDE(LOG_LEVEL_INFO);
+        }
+    }
+
+    ~VerboseOperation() {
+        if (_verbose) {
+            RESTORE_LOG_LEVEL();
+        }
+    }
+};
+} // namespace
 
 SM::~SM() { _close_released(); }
 
@@ -64,6 +103,11 @@ std::tuple<double, double> SM::get_bandwidth() const {
 void SM::set_reference_level(double ref_lvl) const {
     py::gil_scoped_release release;
     _set_reference_level_released(ref_lvl);
+}
+
+void SM::set_sample_rate(int decimation) const {
+    py::gil_scoped_release release;
+    _set_sample_rate(decimation);
 }
 
 double SM::get_reference_level() const {
@@ -143,6 +187,11 @@ void SM::abort_measurements() const {
     _abort_measurements_released();
 }
 
+py::dict SM::stream_iq_data(const py::kwargs &kwargs) {
+    VerboseOperation operation(kwargs);
+    return _stream_iq_data(kwargs);
+}
+
 // End of public API
 
 void SM::_set_center_frequency_released(double cf) const {
@@ -181,6 +230,14 @@ void SM::_set_reference_level_released(double ref) const {
     }
 
     SM_API_CALL(smSetRefLevel, _fd, ref);
+}
+
+void SM::_set_sample_rate(int decimation) const {
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    SM_API_CALL(smSetIQSampleRate, _fd, decimation);
 }
 
 double SM::_get_center_frequency_released() const {
@@ -552,6 +609,106 @@ void SM::_abort_measurements_released() const {
     _log_mode();
 
     SM_API_CALL(smAbort, _fd);
+}
+
+void SM::_stream_configure_from_kwargs(const py::kwargs &kwargs,
+                                       bool &silent) const {
+    ASSERT(_open, "Open check should have ran before calling this method");
+    ASSERT(PyGILState_Check(), "The GIL must be held for this function");
+
+    if (kwargs.contains(kw_cf)) {
+        set_center_frequency(kwargs[kw_cf].cast<double>());
+    }
+
+    if (kwargs.contains(kw_decimation)) {
+        set_sample_rate(kwargs[kw_decimation].cast<int>());
+    }
+
+    if (kwargs.contains(kw_bw)) {
+        bool sw_filter = false;
+        if (kwargs.contains(kw_sw_filter)) {
+            sw_filter = kwargs[kw_sw_filter].cast<bool>();
+        }
+
+        set_bandwidth(kwargs[kw_bw].cast<double>(), sw_filter);
+    }
+
+    if (kwargs.contains(kw_ref_lvl)) {
+        set_reference_level(kwargs[kw_ref_lvl].cast<double>());
+    }
+
+    if (kwargs.contains(kw_silent)) {
+        silent = kwargs[kw_silent].cast<bool>();
+    }
+
+    // TODO: Set IQ data type outside this function
+}
+
+py::dict SM::_stream_iq_data(const py::kwargs &kwargs) {
+    if (!_open) {
+        throw SmException(SmException::NOT_OPEN);
+    }
+
+    StreamResults results;
+    bool silent = false;
+
+    _stream_configure_from_kwargs(kwargs, silent);
+
+    // todo: call streaming function
+
+    py::dict ret;
+    _build_stream_results(ret, results);
+    return ret;
+}
+
+void SM::_build_stream_results(py::dict &ret, const StreamResults &results) {
+    py::dict diagnostics;
+    py::dict start_time;
+    py::list gps_data;
+    py::dict hashes;
+
+    diagnostics["save_duration"] = results.metadata.write_duration;
+    diagnostics["resource_exhaustion"] = results.oom;
+    ret["captures"] = results.metadata.total_captures;
+    ret["samples_per_capture"] = _configs.samples_per_capture;
+    ret["captures_per_chunk"] = results.captures_per_chunk;
+    ret["diagnostics"] = diagnostics;
+    ret["sample_loss"] = results.sample_loss;
+
+    start_time["second"] = results.start_time.seconds;
+    if (!_gps_timestamps) {
+        start_time["microsecond"] = results.start_time.microseconds;
+    } else {
+        start_time["microsecond"] = py::none();
+    }
+    ret["start_time"] = start_time;
+
+    for (const auto &gps_update : results.metadata.gps_updates) {
+        py::dict gps;
+        gps["sec_since_epoch"] = gps_update.sec_since_epoch;
+        gps["latitude"] = gps_update.latitude;
+        gps["longitude"] = gps_update.longitude;
+        gps["altitude"] = gps_update.altitude;
+        gps["chunk"] = gps_update.chunk;
+        gps["capture"] = gps_update.capture;
+        gps_data.append(gps);
+    }
+
+    ret["gps_data"] = gps_data;
+
+    LOG_DBG("Saving hashes");
+    for (size_t i = 0; i < results.metadata.iq_hash.size(); i++) {
+        std::stringstream ss;
+        ss << "iq" << i << ".c8";
+        LOG_DBG("Hash for %s: 0x%llX", ss.str().c_str(),
+                results.metadata.iq_hash[i]);
+        hashes[ss.str().c_str()] = results.metadata.iq_hash[i];
+    }
+
+    LOG_DBG("Hash for ts.f8: 0x%llX", results.metadata.ts_hash);
+    hashes["ts.f8"] = results.metadata.ts_hash;
+
+    ret["hashes"] = hashes;
 }
 
 bool SM::_is_networked() const {

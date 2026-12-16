@@ -122,8 +122,17 @@ class SM {
     };
 
     struct StreamDiagnostics {
-        size_t padding_written;
+        size_t padding_written = 0;
         size_t data_bytes_written = 0;
+    };
+
+    struct StreamResults {
+        bool sample_loss = false;
+        bool oom = false;
+        RecordingMetadata metadata;
+        StartTime start_time;
+        uint64_t captures_per_chunk;
+        StreamDiagnostics diagnostics;
     };
 
     inline static auto steady_now = std::chrono::steady_clock::now;
@@ -139,6 +148,7 @@ class SM {
     void set_center_frequency(double cf) const;
     void set_bandwidth(double bw, bool sw_filter) const;
     void set_reference_level(double ref_lvl) const;
+    void set_sample_rate(int decimation) const;
 
     // getters
     [[nodiscard]] double get_center_frequency() const;
@@ -167,7 +177,7 @@ class SM {
     void abort_measurements() const;
 
     // IQ data collection
-    py::dict stream_iq_data(const StreamParameters &params);
+    py::dict stream_iq_data(const py::kwargs &kwargs);
     py::tuple capture_iq(const py::kwargs &kwargs);
 
   private:
@@ -183,6 +193,7 @@ class SM {
     void _set_center_frequency_released(double cf) const;
     void _set_bandwidth_released(double bw, bool sw_filter) const;
     void _set_reference_level_released(double ref) const;
+    void _set_sample_rate(int decimation) const;
 
     // private getters
     double _get_center_frequency_released() const;
@@ -222,6 +233,12 @@ class SM {
 
     // Private SM utilities
     void _abort_measurements_released() const;
+
+    // Streaming Functions
+    void _stream_configure_from_kwargs(const py::kwargs &kwargs,
+                                       bool &silent) const;
+    py::dict _stream_iq_data(const py::kwargs &kwargs);
+    void _build_stream_results(py::dict &ret, const StreamResults &results);
 
     // Private general utilities
     bool _is_networked() const;
