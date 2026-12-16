@@ -75,7 +75,9 @@ SMConfigs SM::get_configs() const { return _configs; }
 
 SmGpsInfo SM::get_gps_info(bool refresh) const {
     py::gil_scoped_release release;
-    return _get_gps_info_released(refresh);
+    SmGpsInfo ret;
+    _get_gps_info_released(refresh, ret);
+    return ret;
 }
 
 std::tuple<int, int, int> SM::firmware_version() const {
@@ -85,7 +87,9 @@ std::tuple<int, int, int> SM::firmware_version() const {
 
 SmDiagnostics SM::diagnostic_info() const {
     py::gil_scoped_release release;
-    return _diagnostic_info_released();
+    SmDiagnostics ret;
+    _diagnostic_info_released(ret);
+    return ret;
 }
 
 double SM::network_speed_test(double duration) const {
@@ -95,7 +99,9 @@ double SM::network_speed_test(double duration) const {
 
 SmSFPDiagnostics SM::network_diagnostic_info() const {
     py::gil_scoped_release release;
-    return _network_diagnostics_released();
+    SmSFPDiagnostics ret;
+    _network_diagnostics_released(ret);
+    return ret;
 }
 
 void SM::open() {
@@ -220,10 +226,7 @@ double SM::_get_reference_released() const {
     return ret;
 }
 
-SmGpsInfo SM::_get_gps_info_released(bool refresh) const {
-    // TODO: Update API so return structs are passed in as a parameter (less
-    // invocations of the copy constructor)
-    SmGpsInfo ret;
+void SM::_get_gps_info_released(bool refresh, SmGpsInfo &ret) const {
     SmBool updated, refresh_ = refresh ? smTrue : smFalse;
 
     if (!_open) {
@@ -233,8 +236,6 @@ SmGpsInfo SM::_get_gps_info_released(bool refresh) const {
     SM_API_CALL(smGetGPSInfo, _fd, refresh_, &updated, &ret.sec_since_epoch,
                 &ret.latitude, &ret.longitude, &ret.altitude, nullptr, nullptr);
     ret.updated = updated == smTrue;
-
-    return ret;
 }
 
 std::tuple<int, int, int> SM::_firmware_version_released() const {
@@ -249,18 +250,12 @@ std::tuple<int, int, int> SM::_firmware_version_released() const {
     return std::make_tuple(major, minor, patch);
 }
 
-SmDiagnostics SM::_diagnostic_info_released() const {
-    // TODO: Update API so return structs are passed in as a parameter (less
-    // invocations of the copy constructor)
-    SmDiagnostics diagnostics;
-
+void SM::_diagnostic_info_released(SmDiagnostics &diagnostics) const {
     if (!_open) {
         throw SmException(SmException::NOT_OPEN);
     }
 
     SM_API_CALL(smGetFullDeviceDiagnostics, _fd, &diagnostics.diagnostics);
-
-    return diagnostics;
 }
 
 double SM::_network_speed_test_released(double duration) const {
@@ -279,11 +274,7 @@ double SM::_network_speed_test_released(double duration) const {
     return bytes_per_sec;
 }
 
-SmSFPDiagnostics SM::_network_diagnostics_released() const {
-    // TODO: Update API so return structs are passed in as a parameter (less
-    // invocations of the copy constructor)
-    SmSFPDiagnostics info{};
-
+void SM::_network_diagnostics_released(SmSFPDiagnostics &info) const {
     if (!_open) {
         throw SmException(SmException::NOT_OPEN);
     }
@@ -294,8 +285,6 @@ SmSFPDiagnostics SM::_network_diagnostics_released() const {
 
     SM_API_CALL(smGetSFPDiagnostics, _fd, &info.temp, &info.voltage,
                 &info.txPower, &info.rxPower);
-
-    return info;
 }
 
 void SM::_open_networked_device_released() {

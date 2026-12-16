@@ -188,13 +188,13 @@ class SM {
     double _get_center_frequency_released() const;
     std::tuple<double, double> _get_bandwidth_released() const;
     double _get_reference_released() const;
-    SmGpsInfo _get_gps_info_released(bool refresh) const;
+    void _get_gps_info_released(bool refresh, SmGpsInfo &ret) const;
 
     // Private diagnostic stuff
     std::tuple<int, int, int> _firmware_version_released() const;
-    SmDiagnostics _diagnostic_info_released() const;
+    void _diagnostic_info_released(SmDiagnostics &diagnostics) const;
     double _network_speed_test_released(double duration) const;
-    SmSFPDiagnostics _network_diagnostics_released() const;
+    void _network_diagnostics_released(SmSFPDiagnostics &info) const;
 
     // Private link control
     void _open_networked_device_released();
