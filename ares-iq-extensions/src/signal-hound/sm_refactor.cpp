@@ -15,6 +15,8 @@
 #include <ares/assert.h>
 #include <ares/logging/log.hpp>
 #include <ares/mntpoint/mntpoint.hpp>
+#include <ares/pyutil.hpp>
+#include <ares/work-q/task.hpp>
 #include <capture-progress/monitor.hpp>
 #include <capture-progress/progress.hpp>
 #include <cassert>
@@ -39,13 +41,22 @@ using namespace std::chrono_literals;
 LOG_MODULE_REGISTER(sm_logger);
 
 constexpr double ns_per_sec = 1e9;
-constexpr const char *kw_verbose = "verbose";
 constexpr const char *kw_cf = "center_frequency";
 constexpr const char *kw_bw = "bandwidth";
+constexpr const char *kw_chunk_sz = "chunk_size";
+constexpr const char *kw_duration = "duration";
+constexpr const char *kw_directory = "save_directory";
+constexpr const char *kw_silent = "silent";
+constexpr const char *kw_verbose = "verbose";
+constexpr const char *kw_stop_sample_loss = "stop_on_sample_loss";
+constexpr const char *kw_done_cb = "on_done";
+constexpr const char *kw_q_size = "queue_size";
+constexpr const char *kw_stream_cb = "on_stream_capture";
+constexpr const char *kw_start_s = "start_time_sec";
+constexpr const char *kw_start_us = "start_time_usec";
+constexpr const char *kw_ref_lvl = "reference_level";
 constexpr const char *kw_sw_filter = "software_filter";
 constexpr const char *kw_decimation = "decimation";
-constexpr const char *kw_ref_lvl = "reference_level";
-constexpr const char *kw_silent = "silent";
 
 namespace {
 class VerboseOperation {
@@ -77,6 +88,18 @@ class VerboseOperation {
     }
 };
 } // namespace
+
+SM::StreamParameters::StreamParameters(const py::kwargs &kwargs) {
+    ares::from_kwargs(kwargs, SP(file_chunk_size), SP(duration),
+                      SP(save_directory), SP(silent), SP(verbose),
+                      SP(stop_on_sample_loss), SP(done_cb), SP(max_buffer_size),
+                      SP(stream_cb), SP(start_time_sec), SP(start_time_usec));
+}
+
+py::dict SM::StreamParameters::as_dict() const {
+    return ares::to_dict(NV(file_chunk_size), NV(duration), NV(save_directory),
+                         NV(stop_on_sample_loss));
+}
 
 SM::~SM() { _close_released(); }
 
@@ -188,8 +211,9 @@ void SM::abort_measurements() const {
 }
 
 py::dict SM::stream_iq_data(const py::kwargs &kwargs) {
-    VerboseOperation operation(kwargs);
-    return _stream_iq_data(kwargs);
+    const StreamParameters params(kwargs);
+    VerboseOperation operation(params.verbose);
+    return _stream_iq_data(kwargs, params);
 }
 
 // End of public API
@@ -644,7 +668,8 @@ void SM::_stream_configure_from_kwargs(const py::kwargs &kwargs,
     // TODO: Set IQ data type outside this function
 }
 
-py::dict SM::_stream_iq_data(const py::kwargs &kwargs) {
+py::dict SM::_stream_iq_data(const py::kwargs &kwargs,
+                             const StreamParameters &params) {
     if (!_open) {
         throw SmException(SmException::NOT_OPEN);
     }
@@ -654,14 +679,15 @@ py::dict SM::_stream_iq_data(const py::kwargs &kwargs) {
 
     _stream_configure_from_kwargs(kwargs, silent);
 
-    // todo: call streaming function
+    _stream_iq_data_run(params, results);
 
     py::dict ret;
-    _build_stream_results(ret, results);
+    _build_stream_results(ret, results, params);
     return ret;
 }
 
-void SM::_build_stream_results(py::dict &ret, const StreamResults &results) {
+void SM::_build_stream_results(py::dict &ret, const StreamResults &results,
+                               const StreamParameters &params) {
     py::dict diagnostics;
     py::dict start_time;
     py::list gps_data;
@@ -709,6 +735,103 @@ void SM::_build_stream_results(py::dict &ret, const StreamResults &results) {
     hashes["ts.f8"] = results.metadata.ts_hash;
 
     ret["hashes"] = hashes;
+    ret["parameters"] = params.as_dict();
+}
+
+void SM::_stream_iq_data_run(const StreamParameters &params,
+                             StreamResults &results) {
+    py::gil_scoped_release release;
+    _stream_iq_data_run_released(params, results);
+}
+
+void SM::_stream_iq_data_run_released(const StreamParameters &params,
+                                      StreamResults &results) {
+    uint64_t samples_per_capture = _configs.samples_per_capture;
+    uint64_t bytes_per_capture =
+        (samples_per_capture * 2 * sizeof(SH_COMPLEX_TEMPLATE_TYPE)) +
+        sizeof(Capture::timestamp);
+    results.captures_per_chunk = params.file_chunk_size / bytes_per_capture;
+
+    LOG_DBG("Page size: %u", PAGE_SIZE);
+    LOG_DBG("Queue size limit: %lu bytes", params.max_buffer_size);
+    LOG_DBG("Stream duration: %ld s",
+            std::chrono::duration_cast<std::chrono::seconds>(params.duration));
+
+    stream_q capture_q;
+    ares::Task<void(const StreamParameters &, StreamResults &, stream_q &)>
+        consumer_task(std::bind_front(&SM::_stream_iq_save_data, this));
+    consumer_task.set_name("iq_data_consumer");
+    consumer_task.start(std::cref(params), std::ref(results),
+                        std::ref(capture_q));
+
+    CaptureProgress::MemoryMonitor memory_monitor(
+        bytes_per_capture, [&capture_q]() { return capture_q.size(); },
+        params.max_buffer_size, params.silent);
+    SmGpsInfo gps_start;
+    gps_start.sec_since_epoch = params.start_time_sec;
+
+    try {
+        // todo: final configurations & wait for GPS
+    } catch (...) {
+        capture_q.put(static_cast<std::unique_ptr<RawCapture>>(nullptr));
+        consumer_task.join();
+        throw;
+    }
+
+    int64_t chunk = 0;
+    memory_monitor.start();
+    auto start = steady_now();
+    for (; std::chrono::duration_cast<std::chrono::milliseconds>(
+               steady_now() - start) < params.duration &&
+           !results.metadata.save_failed && !memory_monitor.out_of_memory();
+         chunk++) {
+        results.sample_loss =
+            _stream_iq_capture_chunk_released(results.captures_per_chunk,
+                                              capture_q, chunk) ||
+            results.sample_loss;
+
+        if (_check_python_signals()) {
+            LOG_INF("Python signal raised");
+            memory_monitor.stop();
+            capture_q.clear();
+            capture_q.put(static_cast<std::unique_ptr<RawCapture>>(nullptr));
+            consumer_task.join();
+            std::rethrow_exception(_py_exception);
+        }
+
+        if (params.stop_on_sample_loss && results.sample_loss) {
+            LOG_ERR("Stopping prematurely due to sample loss");
+            break;
+        }
+    }
+
+    auto duration = steady_now() - start;
+    uint64_t total_bytes_collected =
+        bytes_per_capture * results.captures_per_chunk * chunk;
+    double duration_sec = std::chrono::duration<double>(duration).count();
+    double bytes_per_second =
+        ((static_cast<double>(total_bytes_collected) / duration_sec) / 1024.) /
+        1e3;
+    LOG_INF("Data collected");
+    LOG_INF("%lu bytes captured in %f seconds", total_bytes_collected,
+            duration_sec);
+    LOG_INF("Capture speed: %f MB/s", bytes_per_second);
+
+    memory_monitor.stop(true);
+
+    capture_q.put(static_cast<std::unique_ptr<RawCapture>>(nullptr));
+    consumer_task.join();
+
+    if (results.metadata.save_failed) {
+        throw std::runtime_error("Operation failed");
+    }
+
+    results.metadata.gps_updates.insert(results.metadata.gps_updates.begin(),
+                                        gps_start);
+
+    params.done_cb();
+
+    results.oom = memory_monitor.out_of_memory();
 }
 
 bool SM::_is_networked() const {

@@ -11,7 +11,6 @@
 #ifndef ARES_SM_HPP
 #define ARES_SM_HPP
 
-#include <ares-iq/common.hpp>
 #include <ares-iq/signal-hound/sm/sm_api.hpp>
 #include <ares-iq/signal-hound/sm_configs.hpp>
 #include <ares-iq/signal-hound/sm_diagnostics.hpp>
@@ -26,6 +25,8 @@
 
 namespace py = pybind11;
 namespace smf = ares::smf;
+
+using namespace std::chrono_literals;
 
 /**
  * The base type for the complex data.
@@ -104,12 +105,20 @@ struct StartTime {
 class SM {
     using complex_t = std::complex<SH_COMPLEX_TEMPLATE_TYPE>;
 
+    struct Capture {
+        complex_t *buf;
+        int64_t *timestamp;
+        SmGpsInfo *gps_info;
+    };
+
     struct RawCapture {
         std::vector<SH_COMPLEX_TEMPLATE_TYPE> buf;
         SmGpsInfo gps_info = {};
         int64_t timestamp = 0;
         int32_t chunk_id = 0;
     };
+
+    using stream_q = ares::queue<std::unique_ptr<RawCapture>>;
 
     struct RecordingMetadata {
         std::chrono::steady_clock::duration write_duration;
@@ -133,6 +142,24 @@ class SM {
         StartTime start_time;
         uint64_t captures_per_chunk;
         StreamDiagnostics diagnostics;
+    };
+
+    struct StreamParameters {
+        explicit StreamParameters(const py::kwargs &kwargs);
+
+        uint64_t file_chunk_size = 4000000000;
+        std::chrono::milliseconds duration = 0s;
+        std::string save_directory;
+        bool silent = true;
+        bool verbose = false;
+        bool stop_on_sample_loss = false;
+        std::function<void()> done_cb = nullptr;
+        uint64_t max_buffer_size = 0;
+        std::function<void()> stream_cb = nullptr;
+        int64_t start_time_sec = 0;
+        int64_t start_time_usec = 0;
+
+        py::dict as_dict() const;
     };
 
     inline static auto steady_now = std::chrono::steady_clock::now;
@@ -237,8 +264,19 @@ class SM {
     // Streaming Functions
     void _stream_configure_from_kwargs(const py::kwargs &kwargs,
                                        bool &silent) const;
-    py::dict _stream_iq_data(const py::kwargs &kwargs);
-    void _build_stream_results(py::dict &ret, const StreamResults &results);
+    py::dict _stream_iq_data(const py::kwargs &kwargs,
+                             const StreamParameters &params);
+    void _build_stream_results(py::dict &ret, const StreamResults &results,
+                               const StreamParameters &params);
+    void _stream_iq_data_run(const StreamParameters &params,
+                             StreamResults &results);
+    void _stream_iq_data_run_released(const StreamParameters &params,
+                                      StreamResults &results);
+    bool _stream_iq_capture_chunk_released(uint64_t captures_per_chunk,
+                                           stream_q &capture_q,
+                                           int64_t chunk_id);
+    void _stream_iq_save_data(const StreamParameters &params,
+                              StreamResults &results, stream_q &capture_q);
 
     // Private general utilities
     bool _is_networked() const;
