@@ -82,7 +82,7 @@ PYBIND11_MODULE(_sh_sm_series, m, py::mod_gil_not_used()) {
         .def_property_readonly("serial", &SMDevice::getSerial, "Serial number")
         .def_property_readonly("type", &SMDevice::getType, "Device type");
 
-    py::class_<SmDiagnostics>(m, "SmDiagnostics",
+    py::class_<SmDiagnostics>(m, "_SmDiagnostics",
                               "Diagnostic information from the SM device")
         .def(py::init<>())
         .def_property_readonly("voltage", &SmDiagnostics::voltage,
