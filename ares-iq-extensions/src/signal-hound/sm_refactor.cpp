@@ -8,6 +8,7 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
+#include <ares-iq/common.hpp>
 #include <ares-iq/signal-hound/posix_utils.h>
 #include <ares-iq/signal-hound/sm/sm_api.hpp>
 #include <ares-iq/signal-hound/sm_exceptions.hpp>
@@ -626,6 +627,26 @@ bool SM::_find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
     return false;
 }
 
+void SM::_gps_spin_until_epoch_released(SmGpsInfo &info, StartTime &start) {
+    ASSERT(_gps_timestamps,
+           "GPS timestamping should be enabled to use this method");
+    int64_t start_time = info.sec_since_epoch;
+
+    LOG_INF("Waiting until %lld seconds since last epoch to start", start_time);
+
+    do {
+        (void)smGetGPSInfo(_fd, smTrue, nullptr, &info.sec_since_epoch,
+                           &info.latitude, &info.longitude, &info.altitude,
+                           nullptr, nullptr);
+        std::this_thread::sleep_for(1ms);
+        if (_check_python_signals()) {
+            std::rethrow_exception(_py_exception);
+        }
+    } while (info.sec_since_epoch < start_time);
+
+    start.seconds = info.sec_since_epoch;
+}
+
 void SM::_abort_measurements_released() const {
     if (!_open) {
         throw SmException(SmException::NOT_OPEN);
@@ -666,8 +687,6 @@ void SM::_stream_configure_from_kwargs(const py::kwargs &kwargs,
     if (kwargs.contains(kw_silent)) {
         silent = kwargs[kw_silent].cast<bool>();
     }
-
-    // TODO: Set IQ data type outside this function
 }
 
 py::dict SM::_stream_iq_data(const py::kwargs &kwargs,
@@ -773,7 +792,7 @@ void SM::_stream_iq_data_run_released(const StreamParameters &params,
     gps_start.sec_since_epoch = params.start_time_sec;
 
     try {
-        // todo: final configurations & wait for GPS
+        _stream_iq_configure(params, gps_start, results.start_time);
     } catch (...) {
         capture_q.put(static_cast<std::unique_ptr<RawCapture>>(nullptr));
         consumer_task.join();
@@ -1056,6 +1075,28 @@ void SM::_stream_iq_save_hash_digest_no_gil(
     }
     save_vector.emplace_back(hash_stream.digest());
     hash_stream.reset(_configs.hash_seed);
+}
+
+void SM::_stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
+                              StartTime &start) {
+    ASSERT(_open, "Open check should have ran before calling this method");
+    SM_API_CALL(smSetIQDataType, _fd, smDataType32fc);
+
+    if (_gps_timestamps) {
+        _gps_spin_until_epoch_released(info, start);
+    } else {
+        spin_until_released(params.start_time_sec, params.start_time_usec,
+                            [this] {
+                                if (_check_python_signals()) {
+                                    std::rethrow_exception(_py_exception);
+                                }
+                            });
+        auto [seconds, microseconds] = time_now();
+        start.seconds = seconds;
+        start.microseconds = microseconds;
+    }
+
+    SM_API_CALL(smConfigure, _fd, smModeIQStreaming);
 }
 
 bool SM::_is_networked() const {

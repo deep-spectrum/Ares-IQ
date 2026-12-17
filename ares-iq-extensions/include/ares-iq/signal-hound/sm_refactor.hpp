@@ -257,6 +257,7 @@ class SM {
                                     const std::chrono::seconds &timeout) const;
     static bool _find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
                                            UbxMsg &response, UbxMsgType type);
+    void _gps_spin_until_epoch_released(SmGpsInfo &info, StartTime &start);
 
     // Private SM utilities
     void _abort_measurements_released() const;
@@ -296,6 +297,8 @@ class SM {
     void _stream_iq_save_hash_digest_no_gil(
         int iq_fd, xxh::hash_state64_t &hash_stream,
         std::vector<xxh::hash64_t> &save_vector) const;
+    void _stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
+                              StartTime &start);
 
     // Private general utilities
     bool _is_networked() const;
