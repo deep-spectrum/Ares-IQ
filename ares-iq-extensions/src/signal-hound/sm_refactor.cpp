@@ -104,6 +104,10 @@ py::dict SM::StreamParameters::as_dict() const {
                          NV(stop_on_sample_loss));
 }
 
+SM::CaptureParameters::CaptureParameters(const py::kwargs &kwargs) {
+    ares::from_kwargs(kwargs, SP(capture_size), SP(silent));
+}
+
 SM::~SM() { _close_released(); }
 
 void SM::set_center_frequency(double cf) const {
@@ -217,6 +221,48 @@ py::dict SM::stream_iq_data(const py::kwargs &kwargs) {
     const StreamParameters params(kwargs);
     VerboseOperation operation(params.verbose);
     return _stream_iq_data(kwargs, params);
+}
+
+py::tuple SM::capture_iq(const py::kwargs &kwargs) {
+    VerboseOperation operation(kwargs);
+    CaptureParameters params(kwargs);
+    _capture_iq_configure(kwargs);
+
+    uint64_t samples_per_capture = _configs.samples_per_capture;
+    uint64_t bytes_per_capture =
+        (samples_per_capture * 2 * sizeof(SH_COMPLEX_TEMPLATE_TYPE)) +
+        sizeof(Capture::timestamp);
+    uint64_t captures = params.capture_size / bytes_per_capture;
+
+    std::vector<Capture> data(captures);
+
+    py::array_t<complex_t> data_array({captures, samples_per_capture});
+    py::buffer_info data_buf_info = data_array.request(true);
+
+    py::array_t<int64_t> capture_times(static_cast<ssize_t>(captures));
+    py::buffer_info time_buf_info = capture_times.request(true);
+
+    py::array_t<SmGpsInfo> gps_array(static_cast<ssize_t>(captures));
+    py::buffer_info gps_buf_info = gps_array.request(true);
+
+    LOG_DBG("Collecting %lu captures", captures);
+    LOG_DBG("Data size: %ld bytes", data_array.size() * data_array.itemsize());
+    LOG_DBG("Timestamp data size: %ld bytes",
+            capture_times.size() * capture_times.itemsize());
+    LOG_DBG("Total size: %ld bytes",
+            (data_array.size() * data_array.itemsize()) +
+                (capture_times.size() * capture_times.itemsize()));
+
+    for (size_t i = 0; i < captures; i++) {
+        data[i].buf = static_cast<complex_t *>(data_buf_info.ptr) +
+                      (i * samples_per_capture);
+        data[i].timestamp = static_cast<int64_t *>(time_buf_info.ptr) + i;
+        data[i].gps_info = static_cast<SmGpsInfo *>(gps_buf_info.ptr) + i;
+    }
+
+    _capture_iq_data(data, captures, params);
+
+    return py::make_tuple(data_array, capture_times, gps_array);
 }
 
 // End of public API
@@ -1097,6 +1143,48 @@ void SM::_stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
     }
 
     SM_API_CALL(smConfigure, _fd, smModeIQStreaming);
+}
+
+void SM::_capture_iq_configure(const py::kwargs &kwargs) const {
+    if (kwargs.contains(kw_cf)) {
+        set_center_frequency(kwargs[kw_cf].cast<double>());
+    }
+
+    if (kwargs.contains(kw_bw)) {
+        bool sw_filter = false;
+        if (kwargs.contains(kw_sw_filter)) {
+            sw_filter = kwargs[kw_sw_filter].cast<bool>();
+        }
+
+        set_bandwidth(kwargs[kw_bw].cast<double>(), sw_filter);
+    }
+}
+
+void SM::_capture_iq_data(std::vector<Capture> &capture_data, uint64_t captures,
+                          const CaptureParameters &params) const {
+    py::gil_scoped_release release;
+    _capture_iq_data_released(capture_data, captures, params);
+}
+
+void SM::_capture_iq_data_released(std::vector<Capture> &capture_data,
+                                   uint64_t captures,
+                                   const CaptureParameters &params) const {
+    ASSERT(_open, "The device must be open to call this method");
+    CaptureProgress::Progress progress(captures, _configs.samples_per_capture,
+                                       params.silent);
+
+    LOG_INF("Starting data capture");
+    progress.start();
+    for (auto &[buf, timestamp, gps_info] : capture_data) {
+        (void)smGetIQ(_fd, buf, static_cast<int>(_configs.samples_per_capture),
+                      nullptr, 0, timestamp, smFalse, nullptr, nullptr);
+        smGetGPSInfo(_fd, smFalse, nullptr, &gps_info->sec_since_epoch,
+                     &gps_info->latitude, &gps_info->longitude,
+                     &gps_info->altitude, nullptr, nullptr);
+        progress.update();
+    }
+    progress.update();
+    LOG_DBG("Data collection duration: %ld ms", progress.duration_ms());
 }
 
 bool SM::_is_networked() const {

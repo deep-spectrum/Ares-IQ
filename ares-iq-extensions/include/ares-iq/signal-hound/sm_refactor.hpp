@@ -162,6 +162,13 @@ class SM {
         py::dict as_dict() const;
     };
 
+    struct CaptureParameters {
+        explicit CaptureParameters(const py::kwargs &kwargs);
+
+        uint64_t capture_size;
+        bool silent;
+    };
+
     inline static auto steady_now = std::chrono::steady_clock::now;
     inline static auto system_now = std::chrono::system_clock::now;
     inline static auto high_precision_now =
@@ -299,6 +306,14 @@ class SM {
         std::vector<xxh::hash64_t> &save_vector) const;
     void _stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
                               StartTime &start);
+
+    // IQ Capture Functions
+    void _capture_iq_configure(const py::kwargs &kwargs) const;
+    void _capture_iq_data(std::vector<Capture> &capture_data, uint64_t captures,
+                          const CaptureParameters &params) const;
+    void _capture_iq_data_released(std::vector<Capture> &capture_data,
+                                   uint64_t captures,
+                                   const CaptureParameters &params) const;
 
     // Private general utilities
     bool _is_networked() const;
