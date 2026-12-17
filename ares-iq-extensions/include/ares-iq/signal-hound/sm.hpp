@@ -1,29 +1,30 @@
 /**
- * @file sm.hpp
+ * @file sm_refactor.hpp
  *
- * @brief Class declaration of the SM platform and its metadata.
+ * @brief
  *
- * @date 11/5/2025
+ * @date 12/15/26
  *
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
-#ifndef VERSION_SM_HPP
-#define VERSION_SM_HPP
 
-#include <ares-iq/common.hpp>
+#ifndef ARES_SM_HPP
+#define ARES_SM_HPP
+
 #include <ares-iq/signal-hound/sm/sm_api.hpp>
 #include <ares-iq/signal-hound/sm_configs.hpp>
 #include <ares-iq/signal-hound/sm_diagnostics.hpp>
 #include <ares-iq/signal-hound/ubx_msg.hpp>
 #include <ares/data-structures/queue.hpp>
-#include <ares/smf/smf.hpp>
+#include <ares/synchronization/shared_flag.hpp>
+#include <chrono>
 #include <complex>
-#include <functional>
 #include <pybind11/pybind11.h>
 #include <xxhash.hpp>
 
 namespace py = pybind11;
-namespace smf = ares::smf;
+
+using namespace std::chrono_literals;
 
 /**
  * The base type for the complex data.
@@ -99,267 +100,8 @@ struct StartTime {
     int64_t microseconds = 0;
 };
 
-/**
- * @class SM
- * The base class for SM devices. This should be wrapped with Python.
- */
-class SMOld {
-  public:
-    /**
-     * Constructor.
-     * @param configs The configurations for the SM device.
-     */
-    explicit SM(const SMConfigs &configs)
-        : _configs(configs), _stream_sm(_build_stream_state_machine()) {}
-
-    /**
-     * Destructor.
-     */
-    ~SM();
-
-    /**
-     * Set the center frequency.
-     *
-     * @param[in] cf The new center frequency in Hz.
-     *
-     * @throws todo
-     */
-    void set_center_frequency(double cf) const;
-
-    [[nodiscard]] double get_center_frequency() const;
-    void set_bandwidth(double bw, bool sw_filter) const;
-    [[nodiscard]] double get_bandwidth() const;
-    void set_reference_level(double ref_lvl) const;
-    [[nodiscard]] double get_reference_level() const;
-
-    /**
-     * Capture IQ data.
-     * @param[in] center The center frequency in Hz.
-     * @param[in] bw The bandwidth in Hz.
-     * @param[in] capture_size The amount of data to capture in bytes.
-     * @param[in] silent Hide the progress bar.
-     * @param[in] verbose Show the logging messages.
-     * @return The captured complex data in a numpy array and the capture
-     * timestamps.
-     */
-    py::tuple capture_iq(double center, double bw, uint64_t capture_size,
-                         bool silent, bool verbose);
-
-    /**
-     * Retrieve the firmware version.
-     * @return A tuple representing the major, minor, and revision number of the
-     * firmware version.
-     */
-    std::tuple<int, int, int> firmware_version() const;
-
-    /**
-     * Retrieve diagnostic information from the Sm device. This requires the
-     * device to be open first (@ref capture_iq() opens a device and leaves it
-     * open).
-     * @return Device diagnostic information.
-     */
-    SmDiagnostics diagnostic_info() const;
-
-    /**
-     * Acquire a GPS lock before collecting any data.
-     *
-     * @param[in] target_state The target state for acquiring a GPS lock.
-     * @param[in] timeout_s The timeout for acquiring a GPS lock in seconds.
-     * @return `true` if a GPS lock was acquired. `false` otherwise.
-     *
-     * @note If a connection to the device is not already open, then
-     * this will open the device.
-     */
-    bool gps_sync(const SmGPSState &target_state, int64_t timeout_s);
-
-    /**
-     * Run a network speed test.
-     *
-     * @param[in] duration The amount of time in seconds to run the test for.
-     * @return The bytes per a second.
-     *
-     * @note If a connection to the device is not already open, then
-     * this will open the device.
-     */
-    double network_speed_test(double duration) const;
-
-    /**
-     * Retrieve the diagnostic information for the SFP+ port.
-     * @return SFP+ port diagnostics.
-     * @note This only works for networked devices.
-     */
-    SmSFPDiagnostics network_diagnostic_info() const;
-
-    /**
-     * Open a connection to an SM device.
-     */
-    void open();
-
-    /**
-     * Close a connection to  an SM device.
-     */
-    void close();
-
-    /**
-     * Stream captured I/Q data directly to storage.
-     *
-     * @param[in] params The stream parameters.
-     * @return Stream capture metadata.
-     */
-    py::dict stream_iq_data(const StreamParameters &params);
-
-    /**
-     * Retrieve the configurations for the SM device.
-     * @return The SM device configurations passed in upon initialization.
-     */
-    SMConfigs get_configs() const;
-
-    /**
-     * Retrieve the current GPS information from the SM device.
-     * @param[in] refresh Force the GPS information to refresh.
-     * @return The current GPS information.
-     */
-    SmGpsInfo get_gps_info(bool refresh) const;
-
-    /**
-     * Enable or disable GPS timestamping.
-     *
-     * @param[in] enable Flag to enable or disable GPS timestamping.
-     * @param[in] wait_disciplined Wait for the oscillator to be disciplined by
-     * the GPS. This has no effect when the @p enable flag is set to @p false.
-     * @param[in] lock_timeout The amount of seconds to wait for a lock and to
-     * wait for the oscillator to get disciplined when @p wait_disciplined gets
-     * set to @p true. Set to @p 0 to wait indefinitely.
-     */
-    void enable_gps_timestamping(bool enable, bool wait_disciplined,
-                                 int64_t lock_timeout);
-
-    /**
-     * Abort the current measurement mode.
-     */
-    void abort_measurements() const;
-
-    /**
-     * Register logging redirects.
-     *
-     * @param[in] dbg Debug message callback.
-     * @param[in] info Info message callback.
-     * @param[in] warn Warning message callback.
-     * @param[in] error Error message callback.
-     * @param[in] crit Critical message callback.
-     * @param[in] get_level Get level callback.
-     * @param[in] set_level Set level callback.
-     */
-    void register_logger_callbacks(
-        const std::function<void(const std::string &)> &dbg,
-        const std::function<void(const std::string &)> &info,
-        const std::function<void(const std::string &)> &warn,
-        const std::function<void(const std::string &)> &error,
-        const std::function<void(const std::string &)> &crit,
-        const std::function<long()> &get_level,
-        const std::function<void(long)> &set_level);
-
-    /**
-     * Set the logger level.
-     * @param level New log level.
-     */
-    void set_logging_level(long level);
-
-    /**
-     * Retrieve the current logger level.
-     * @return The current log level.
-     */
-    long get_log_level();
-
-    /**
-     * Retrieve the SM GPS module information.
-     *
-     * @param[in] timeout The maximum amount of time to wait for a response.
-     *
-     * @return A dictionary with the software version string, hardware version
-     * string, and a list of all the version extension strings.
-     */
-    py::dict get_gps_module_info(const std::chrono::seconds &timeout) const;
-
-    /**
-     * Retrieve the configured reference level.
-     *
-     * @return The configured reference level in dBm.
-     *
-     * @note The reference level is set in the stream parameters.
-     */
-    double reference_level() const;
-
-  private:
-    typedef std::complex<SH_COMPLEX_TEMPLATE_TYPE> complex_t;
-
-    int fd = -1;
-    SMConfigs _configs;
-    bool _open = false;
-    bool _gps_configured = false;
-    bool _gps_timestamps = false;
-    std::exception_ptr py_exception = nullptr;
-
-    enum StreamStates : size_t {
-        CONFIGURATION = 0,
-        WAIT_UNTIL_TIME = 1,
-        COLLECT = 2,
-        DONE = 3,
-
-        INVALID_STATE
-    };
-
-    using StreamState = smf::state<StreamStates, int, INVALID_STATE>;
-    using StreamStateMachine =
-        smf::state_machine<StreamStates, int, INVALID_STATE>;
-    using StreamStateArray = std::array<const StreamState, INVALID_STATE>;
-
-    static StreamStateMachine _build_stream_state_machine();
-
-    static void configuration_entry(StreamStateMachine &o);
-    static smf::state_result configuration_run(StreamStateMachine &o);
-    static void configuration_exit(StreamStateMachine &o);
-
-    static void wait_until_time_entry(StreamStateMachine &o);
-    static smf::state_result wait_until_time_run(StreamStateMachine &o);
-    static void wait_until_time_exit(StreamStateMachine &o);
-
-    static void collect_entry(StreamStateMachine &o);
-    static smf::state_result collect_run(StreamStateMachine &o);
-    static void collect_exit(StreamStateMachine &o);
-
-    static void done_entry(StreamStateMachine &o);
-    static smf::state_result done_run(StreamStateMachine &o);
-    static void done_exit(StreamStateMachine &o);
-
-    StreamStateMachine _stream_sm;
-
-    std::tuple<int, int, int> firmware_version_released() const;
-    SmDiagnostics diagnostic_info_released() const;
-    double network_speed_test_released(double duration) const;
-    SmSFPDiagnostics network_diagnostic_info_released() const;
-
-    void log_mode() const;
-    bool check_python_signals();
-    bool is_networked() const;
-
-    SmStatus open_networked_device_released();
-    SmStatus open_serial_device_released();
-    void open_released();
-
-    void close_released();
-
-    SmGpsInfo get_gps_info_released(bool refresh) const;
-
-    static void log_gps_state(SmGPSState state);
-    bool acquire_gps_lock_target_state_released(SmGPSState target_state);
-    bool gps_sync_released(const SmGPSState &target_state, int64_t timeout);
-    void gps_sync_released_throw_no_lock(const SmGPSState &target_state,
-                                         int64_t timeout);
-    void enable_gps_timestamping_released(bool enable, bool wait_disciplined,
-                                          int64_t lock_timeout);
-
-    void abort_measurements_released() const;
+class SM {
+    using complex_t = std::complex<SH_COMPLEX_TEMPLATE_TYPE>;
 
     struct Capture {
         complex_t *buf;
@@ -367,32 +109,20 @@ class SMOld {
         SmGpsInfo *gps_info;
     };
 
-    void wait_until_gps_epoch_released(SmGpsInfo &info, StartTime &start);
-    void capture_iq_configure_released(const StreamParameters &params,
-                                       SmGpsInfo &info, StartTime &start);
-    void capture_iq_configure(const StreamParameters &params, SmGpsInfo &info,
-                              StartTime &start);
-    void capture_iq_internal_released(std::vector<Capture> &data,
-                                      uint64_t captures,
-                                      uint64_t samples_per_capture,
-                                      bool silent) const;
-    void capture_iq_internal(std::vector<Capture> &data, uint64_t captures,
-                             uint64_t samples_per_capture, bool silent) const;
-    py::tuple capture_iq_internal(double center, double bw,
-                                  uint64_t capture_size, bool silent);
-
     struct RawCapture {
         std::vector<SH_COMPLEX_TEMPLATE_TYPE> buf;
         SmGpsInfo gps_info = {};
-        int64_t timestamp;
-        int32_t chunk_id;
+        int64_t timestamp = 0;
+        int32_t chunk_id = 0;
     };
+
+    using stream_q = ares::queue<std::unique_ptr<RawCapture>>;
 
     struct RecordingMetadata {
         std::chrono::steady_clock::duration write_duration;
         uint64_t total_captures = 0;
-        volatile bool save_failed = false;
-        volatile bool signal_received = false;
+        ares::SharedFlag save_failed;
+        ares::SharedFlag signal_received;
         std::vector<SmGpsInfo> gps_updates;
         std::vector<xxh::hash64_t> iq_hash;
         xxh::hash64_t ts_hash;
@@ -402,45 +132,416 @@ class SMOld {
         size_t padding_written = 0;
         size_t data_bytes_written = 0;
     };
-    StreamDiagnostics _stream_diagnostics;
 
-    bool stream_iq_data_capture_released(
-        uint64_t captures, ares::queue<std::unique_ptr<RawCapture>> &queue,
-        int32_t chunk) const;
-    void stream_iq_data_capture_released(const StreamParameters &params,
-                                         uint64_t &captures_per_chunk,
-                                         RecordingMetadata &metadata, bool &oom,
-                                         bool &sample_loss,
-                                         StartTime &start_time);
-    void stream_iq_data_capture(const StreamParameters &params,
-                                uint64_t &captures_per_chunk,
-                                RecordingMetadata &metadata, bool &oom,
-                                bool &sample_loss, StartTime &start_time);
+    struct StreamResults {
+        bool sample_loss = false;
+        bool oom = false;
+        RecordingMetadata metadata;
+        StartTime start_time;
+        uint64_t captures_per_chunk;
+        StreamDiagnostics diagnostics;
+    };
 
-    py::dict stream_iq_data_internal(const StreamParameters &params);
+    struct StreamParameters {
+        explicit StreamParameters(const py::kwargs &kwargs);
+
+        uint64_t file_chunk_size = 4000000000;
+        std::chrono::milliseconds duration = 0s;
+        std::string save_directory;
+        bool silent = true;
+        bool verbose = false;
+        bool stop_on_sample_loss = false;
+        std::function<void()> done_cb = nullptr;
+        uint64_t max_buffer_size = 0;
+        std::function<void()> stream_cb = nullptr;
+        int64_t start_time_sec = 0;
+        int64_t start_time_usec = 0;
+
+        py::dict as_dict() const;
+    };
+
+    struct CaptureParameters {
+        explicit CaptureParameters(const py::kwargs &kwargs);
+
+        uint64_t capture_size;
+        bool silent;
+    };
+
+    inline static auto steady_now = std::chrono::steady_clock::now;
+    inline static auto system_now = std::chrono::system_clock::now;
+    inline static auto high_precision_now =
+        std::chrono::high_resolution_clock::now;
+
+  public:
+    /**
+     * Constructor.
+     * @param configs The configurations for the SM device.
+     */
+    explicit SM(const SMConfigs &configs) : _configs(configs) {}
+
+    /**
+     * Destructor.
+     */
+    ~SM();
+
+    /**
+     * @defgroup setters
+     * @{
+     */
+
+    /**
+     * Set the center frequency for I/Q streaming.
+     *
+     * @param[in] cf The new center frequency in Hz.
+     */
+    void set_center_frequency(double cf) const;
+
+    /**
+     * Specify the bandwidth and the software filter for I/Q streaming.
+     *
+     * @param[in] bw The bandwidth in Hz.
+     * @param[in] sw_filter Set to true to enable software filtering (USB
+     * devices only). This value is ignored for 10GbE devices.
+     */
+    void set_bandwidth(double bw, bool sw_filter) const;
+
+    /**
+     * Set the sensitivity of the receiver.
+     *
+     * @param[in] ref_lvl The reference level of the receiver in dBm.
+     */
+    void set_reference_level(double ref_lvl) const;
+
+    /**
+     * Set sample rate for I/Q streaming.
+     *
+     * @param[in] decimation Decimation of the I/Q data as a power of 2.
+     */
+    void set_sample_rate(int decimation) const;
+
+    /**
+     * @}
+     *
+     * @defgroup getters
+     * @{
+     */
+
+    /**
+     * Get the I/Q streaming center frequency.
+     * @return The center frequency in Hz.
+     */
+    [[nodiscard]] double get_center_frequency() const;
+
+    /**
+     * Get the bandwidth of the I/Q capture in Hz and the sample rate in Hz.
+     *
+     * @return tuple[bandwidth, sample_rate]
+     */
+    [[nodiscard]] std::tuple<double, double> get_bandwidth() const;
+
+    /**
+     * Retrieve the current device reference level.
+     * @return reference level in dBm.
+     */
+    [[nodiscard]] double get_reference_level() const;
+
+    /**
+     * Get the SM configurations.
+     * @return The SM configurations passed in through the constructor.
+     */
+    [[nodiscard]] SMConfigs get_configs() const;
+
+    /**
+     * Acquire the latest GPS information which includes a time stamp and
+     * location information. The GPS info is updated once per second at the PPS
+     * interval.
+     *
+     * @param[in] refresh When set to true and the device is not in a streaming
+     * mode, the API will request the latest GPS information. Otherwise, the
+     * last retrieved data is returned.
+     * @return The most up-to-date GPS information.
+     */
+    [[nodiscard]] SmGpsInfo get_gps_info(bool refresh) const;
+
+    /**
+     * @}
+     *
+     * @defgroup diagnostics
+     * @{
+     */
+
+    /**
+     * Get the firmware version of the device.
+     *
+     * @return tuple[major, minor, revision]
+     */
+    std::tuple<int, int, int> firmware_version() const;
+
+    /**
+     * Returns operational information about a device.
+     *
+     * @return Device diagnostic information.
+     */
+    SmDiagnostics diagnostic_info() const;
+
+    /**
+     * This function is for networked (10GbE) devices only. Measure the network
+     * throughput between the device and the PC. Useful for troubleshooting
+     * network throughput issues.
+     *
+     * @param[in] duration The duration of the test specified in seconds.
+     * Can be values between 16ms and 100s. Recommended value of 1 second
+     * minimum to produce good averaging and reduce startup overhead.
+     *
+     * @return The measured bytes per second throughput between the device and
+     * the PC.
+     */
+    double network_speed_test(double duration) const;
+
+    /**
+     * For networked (10GbE) devices only. Returns a number of diagnostic
+     * information for the SFP+ transceiver attached to the device.
+     *
+     * @return The SFP+ transceiver diagnostic information.
+     */
+    SmSFPDiagnostics network_diagnostic_info() const;
+
+    /**
+     * @}
+     *
+     * @defgroup utilities
+     * @{
+     */
+
+    /**
+     * Open a connection to an SM device.
+     */
+    void open();
+
+    /**
+     * Close a connection to an SM device.
+     */
+    void close();
+
+    /**
+     * This function ends the current measurement mode and puts the device into
+     * the idle state. Any current measurements are completed and discarded and
+     * will not be accessible after this function returns.
+     */
+    void abort_measurements() const;
+
+    /**
+     * @}
+     *
+     * @defgroup GPS
+     * @{
+     */
+
+    /**
+     * Acquire the desired GPS state.
+     *
+     * @param[in] target_state The GPS state the device should be in after
+     * successful execution.
+     * @param[in] timeout_s The amount of time in seconds to wait for the GPS
+     * state to be acquired.
+     *
+     * @return @p true if the desired GPS state was acquired, @p false
+     * otherwise.
+     */
+    bool gps_sync(const SmGPSState &target_state, int64_t timeout_s);
+
+    /**
+     * Enable or disable GPS timestamping.
+     *
+     * @param[in] enable @p true to enable GPS timestamping. @p false otherwise.
+     * @param[in] wait_disciplined If @p true, wait for the oscillator to be
+     * disciplined by the GPS. This has no effect if enable is @p false.
+     * @param[in] lock_timeout The amount of time to wait in seconds for a GPS
+     * lock and to wait for the oscillator to get disciplined if
+     * wait_disciplined is @p true.
+     */
+    void enable_gps_timestamping(bool enable, bool wait_disciplined,
+                                 int64_t lock_timeout);
+
+    /**
+     * Retrieve the SM GPS module information.
+     *
+     * @param[in] timeout The maximum amount of time to wait for a response in
+     * seconds.
+     *
+     * @return A dictionary of the module version information.
+     */
+    py::dict get_gps_module_info(const std::chrono::seconds &timeout) const;
+
+    /**
+     * @}
+     *
+     * @defgroup data_collection
+     * @{
+     */
+
+    /**
+     * Stream captured I/Q data directly to storage.
+     *
+     * @param[in] kwargs Python key-word arguments.
+     *
+     * @return Metadata from the IQ stream.
+     */
+    py::dict stream_iq_data(const py::kwargs &kwargs);
+
+    /**
+     * Capture I/Q data for later processing.
+     *
+     * @param[in] kwargs Python key-word arguments.
+     *
+     * @return tuple[np.array(dtype=np.complex64), np.array(dtype=np.float64),
+     * np.array(dtype=GpsInfo)]
+     */
+    py::tuple capture_iq(const py::kwargs &kwargs) const;
+
+    /**
+     * @}
+     */
+
+  private:
+    // attributes
+    int _fd = -1;
+    SMConfigs _configs;
+    bool _open = false;
+    bool _gps_configured = false;
+    bool _gps_timestamps = false;
+    std::exception_ptr _py_exception = nullptr;
+
+    // private setters
+    void _set_center_frequency_released(double cf) const;
+    void _set_bandwidth_released(double bw, bool sw_filter) const;
+    void _set_reference_level_released(double ref) const;
+    void _set_sample_rate(int decimation) const;
+
+    // private getters
+    double _get_center_frequency_released() const;
+    std::tuple<double, double> _get_bandwidth_released() const;
+    double _get_reference_released() const;
+    void _get_gps_info_released(bool refresh, SmGpsInfo &ret) const;
+
+    // Private diagnostic stuff
+    std::tuple<int, int, int> _firmware_version_released() const;
+    void _diagnostic_info_released(SmDiagnostics &diagnostics) const;
+    double _network_speed_test_released(double duration) const;
+    void _network_diagnostics_released(SmSFPDiagnostics &info) const;
+
+    // Private link control
+    void _open_networked_device_released();
+    void _open_serial_device_released();
+    void _open_released();
+    void _close_released();
+
+    // Private GPS stuff
+    bool _gps_sync_released(const SmGPSState &target_state, int64_t timeout_s);
+    bool _acquire_gps_lock_target_state_released(const SmGPSState &target);
+    void _enable_gps_timestamping_released(bool enable, bool wait_disciplined,
+                                           int64_t lock_timeout);
+    void _gps_sync_throw_released(const SmGPSState &target, int64_t timeout_s);
+    static void _log_gps_state(SmGPSState state);
+    void _get_gps_module_info(const std::chrono::seconds &timeout,
+                              UbxMonVerPayload &payload) const;
     void
-    stream_iq_data_to_disk(const StreamParameters &params,
-                           RecordingMetadata &metadata,
-                           ares::queue<std::unique_ptr<RawCapture>> &queue);
-    int stream_iq_write_iq_data(int iq_fd, std::vector<uint8_t> &data,
-                                bool direct, xxh::hash_state64_t &hash_stream);
-    void stream_iq_flush_chunk(int iq_fd, std::vector<uint8_t> &buffer,
-                               bool direct, xxh::hash_state64_t &hash_stream);
-    void save_hash_digest(int iq_fd, xxh::hash_state64_t &hash_stream,
-                          std::vector<xxh::hash64_t> &save_vector) const;
-    static int stream_iq_open_fd(int old_fd, const std::string &save_dir,
-                                 bool iq, int32_t chunk, bool direct);
-
-    void
-    get_gps_module_info_released(UbxMsg &response,
-                                 const std::chrono::seconds &timeout) const;
+    _get_gps_module_info_released(UbxMsg &response,
+                                  const std::chrono::seconds &timeout) const;
     bool
-    wait_for_ubx_response_released(UbxMsg &response, UbxMsgType type,
-                                   const std::chrono::seconds &timeout) const;
-    static bool find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
-                                          UbxMsg &response, UbxMsgType type);
+    _wait_for_ubx_response_released(UbxMsg &response, UbxMsgType type,
+                                    const std::chrono::seconds &timeout) const;
+    static bool _find_ubx_message_released(const std::vector<UbxMsg> &msg_list,
+                                           UbxMsg &response, UbxMsgType type);
+    void _gps_spin_until_epoch_released(SmGpsInfo &info, StartTime &start);
 
-    static void warn_python(const std::stringstream &ss);
+    // Private SM utilities
+    void _abort_measurements_released() const;
+
+    // Streaming Functions
+    void _stream_configure_from_kwargs(const py::kwargs &kwargs,
+                                       bool &silent) const;
+    py::dict _stream_iq_data(const py::kwargs &kwargs,
+                             const StreamParameters &params);
+    void _build_stream_results(py::dict &ret, const StreamResults &results,
+                               const StreamParameters &params);
+    void _stream_iq_data_run(const StreamParameters &params,
+                             StreamResults &results);
+    void _stream_iq_data_run_released(const StreamParameters &params,
+                                      StreamResults &results);
+    bool _stream_iq_capture_chunk_released(uint64_t captures,
+                                           stream_q &capture_q,
+                                           int64_t chunk_id) const;
+    void _stream_iq_save_data_no_gil(const StreamParameters &params,
+                                     StreamResults &results,
+                                     stream_q &capture_q) const;
+    static int _stream_iq_open_fd_no_gil(int old_fd,
+                                         const std::string &save_dir, bool iq,
+                                         int32_t chunk, bool direct);
+
+    static int _stream_iq_write_iq_data_no_gil(int iq_fd,
+                                               std::vector<uint8_t> &data,
+                                               bool direct,
+                                               xxh::hash_state64_t &hash_stream,
+                                               StreamDiagnostics &diagnostics);
+
+    static void _stream_iq_flush_chunk_no_gil(int iq_fd,
+                                              std::vector<uint8_t> &buffer,
+                                              bool direct,
+                                              xxh::hash_state64_t &hash_stream,
+                                              StreamDiagnostics &diagnostics);
+    void _stream_iq_save_hash_digest_no_gil(
+        int iq_fd, xxh::hash_state64_t &hash_stream,
+        std::vector<xxh::hash64_t> &save_vector) const;
+    void _stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
+                              StartTime &start);
+
+    // IQ Capture Functions
+    void _capture_iq_configure(const py::kwargs &kwargs) const;
+    void _capture_iq_data(std::vector<Capture> &capture_data, uint64_t captures,
+                          const CaptureParameters &params) const;
+    void _capture_iq_data_released(std::vector<Capture> &capture_data,
+                                   uint64_t captures,
+                                   const CaptureParameters &params) const;
+
+    // Private general utilities
+    bool _is_networked() const;
+    void _log_mode() const;
+    bool _check_python_signals();
+
+    // SM API error handlers
+    static void _throw_api_exception(const std::stringstream &ss);
+    static void _warn_api_usage(const std::stringstream &ss);
+    template <typename... Args>
+    void _check_sm_result(SmStatus code, const char *api,
+                          Args &&...args) const {
+        if (code == smNoError) {
+            return;
+        }
+
+        std::stringstream ss;
+        ss << api << "(";
+
+        if constexpr (sizeof...(Args) > 0) {
+            size_t i = 0;
+            auto process = [&](auto &&item) {
+                ss << item;
+                if ((++i) < sizeof...(Args)) {
+                    ss << ", ";
+                }
+            };
+
+            (process(std::forward<Args>(args)), ...);
+        }
+
+        ss << "): " << smGetErrorString(code);
+
+        if (code < smNoError) {
+            _throw_api_exception(ss);
+        } else {
+            _warn_api_usage(ss);
+        }
+    }
 };
 
-#endif // VERSION_SM_HPP
+#endif // ARES_SM_HPP

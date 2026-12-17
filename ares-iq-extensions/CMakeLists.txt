@@ -75,7 +75,7 @@ set(SM_API_SRC_FILES
 		src/signal-hound/sm_exceptions.cpp
 		src/signal-hound/ubx_msg.cpp
 		src/signal-hound/sm_utils.cpp
-		src/signal-hound/sm_refactor.cpp
+		src/signal-hound/sm_series.cpp
 		src/signal-hound/posix_utils.c
 		src/signal-hound/sm_logging.cpp
 )
