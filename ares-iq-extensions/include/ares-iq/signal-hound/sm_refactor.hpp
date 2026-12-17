@@ -175,6 +175,10 @@ class SM {
         std::chrono::high_resolution_clock::now;
 
   public:
+    /**
+     *
+     * @param configs
+     */
     explicit SM(const SMConfigs &configs) : _configs(configs) {}
     ~SM();
 

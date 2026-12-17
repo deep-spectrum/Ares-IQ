@@ -1146,8 +1146,15 @@ void SM::_stream_iq_configure(const StreamParameters &params, SmGpsInfo &info,
 }
 
 void SM::_capture_iq_configure(const py::kwargs &kwargs) const {
+    ASSERT(_open, "Open check should have ran before calling this method");
+    ASSERT(PyGILState_Check(), "The GIL must be held for this function");
+
     if (kwargs.contains(kw_cf)) {
         set_center_frequency(kwargs[kw_cf].cast<double>());
+    }
+
+    if (kwargs.contains(kw_decimation)) {
+        set_sample_rate(kwargs[kw_decimation].cast<double>());
     }
 
     if (kwargs.contains(kw_bw)) {
@@ -1157,6 +1164,10 @@ void SM::_capture_iq_configure(const py::kwargs &kwargs) const {
         }
 
         set_bandwidth(kwargs[kw_bw].cast<double>(), sw_filter);
+    }
+
+    if (kwargs.contains(kw_ref_lvl)) {
+        set_reference_level(kwargs[kw_ref_lvl].cast<double>());
     }
 }
 
