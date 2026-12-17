@@ -275,8 +275,27 @@ class SM {
     bool _stream_iq_capture_chunk_released(uint64_t captures,
                                            stream_q &capture_q,
                                            int64_t chunk_id) const;
-    void _stream_iq_save_data(const StreamParameters &params,
-                              StreamResults &results, stream_q &capture_q);
+    void _stream_iq_save_data_no_gil(const StreamParameters &params,
+                                     StreamResults &results,
+                                     stream_q &capture_q) const;
+    static int _stream_iq_open_fd_no_gil(int old_fd,
+                                         const std::string &save_dir, bool iq,
+                                         int32_t chunk, bool direct);
+
+    static int _stream_iq_write_iq_data_no_gil(int iq_fd,
+                                               std::vector<uint8_t> &data,
+                                               bool direct,
+                                               xxh::hash_state64_t &hash_stream,
+                                               StreamDiagnostics &diagnostics);
+
+    static void _stream_iq_flush_chunk_no_gil(int iq_fd,
+                                              std::vector<uint8_t> &buffer,
+                                              bool direct,
+                                              xxh::hash_state64_t &hash_stream,
+                                              StreamDiagnostics &diagnostics);
+    void _stream_iq_save_hash_digest_no_gil(
+        int iq_fd, xxh::hash_state64_t &hash_stream,
+        std::vector<xxh::hash64_t> &save_vector) const;
 
     // Private general utilities
     bool _is_networked() const;

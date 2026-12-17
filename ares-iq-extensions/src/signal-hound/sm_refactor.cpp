@@ -8,6 +8,7 @@
  * @author Tom Schmitz \<tschmitz@andrew.cmu.edu\>
  */
 
+#include <ares-iq/signal-hound/posix_utils.h>
 #include <ares-iq/signal-hound/sm/sm_api.hpp>
 #include <ares-iq/signal-hound/sm_exceptions.hpp>
 #include <ares-iq/signal-hound/sm_refactor.hpp>
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <complex>
 #include <fcntl.h>
+#include <iomanip>
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -759,7 +761,7 @@ void SM::_stream_iq_data_run_released(const StreamParameters &params,
 
     stream_q capture_q;
     ares::Task<void(const StreamParameters &, StreamResults &, stream_q &)>
-        consumer_task(std::bind_front(&SM::_stream_iq_save_data, this));
+        consumer_task(std::bind_front(&SM::_stream_iq_save_data_no_gil, this));
     consumer_task.set_name("iq_data_consumer");
     consumer_task.start(std::cref(params), std::ref(results),
                         std::ref(capture_q));
@@ -870,6 +872,190 @@ bool SM::_stream_iq_capture_chunk_released(uint64_t captures,
     }
 
     return sample_loss_;
+}
+
+void SM::_stream_iq_save_data_no_gil(const StreamParameters &params,
+                                     StreamResults &results,
+                                     stream_q &capture_q) const {
+    uint64_t entries_written = 0;
+    int32_t current_chunk = -1;
+    std::vector<uint8_t> buffer;
+    int iq_fd = -1, ts_fd = -1;
+    xxh::hash_state64_t iq_hash_state(_configs.hash_seed);
+    xxh::hash_state64_t ts_hash_state(_configs.hash_seed);
+    bool iq_direct_access = ares::mount_device_nvme(params.save_directory);
+    LOG_DBG("IQ direct access: %d", iq_direct_access);
+
+    ts_fd = _stream_iq_open_fd_no_gil(ts_fd, params.save_directory, false, 0,
+                                      false);
+    if (ts_fd < 0) {
+        results.metadata.save_failed = true;
+        return;
+    }
+
+    buffer.reserve(_configs.samples_per_capture * 2 * 10);
+
+    auto start = steady_now();
+    while (true) {
+        auto write_data = capture_q.get();
+
+        if (write_data == nullptr) {
+            _stream_iq_flush_chunk_no_gil(iq_fd, buffer, iq_direct_access,
+                                          iq_hash_state, results.diagnostics);
+            _stream_iq_save_hash_digest_no_gil(iq_fd, iq_hash_state,
+                                               results.metadata.iq_hash);
+            close_fd(iq_fd);
+            break;
+        }
+
+        if (current_chunk != write_data->chunk_id) {
+            _stream_iq_flush_chunk_no_gil(iq_fd, buffer, iq_direct_access,
+                                          iq_hash_state, results.diagnostics);
+            _stream_iq_save_hash_digest_no_gil(iq_fd, iq_hash_state,
+                                               results.metadata.iq_hash);
+            iq_fd = _stream_iq_open_fd_no_gil(iq_fd, params.save_directory,
+                                              true, write_data->chunk_id,
+                                              iq_direct_access);
+            current_chunk = write_data->chunk_id;
+            if (iq_fd < 0) {
+                results.metadata.save_failed = true;
+                break;
+            }
+        }
+
+        const size_t num_bytes = write_data->buf.size() * sizeof(float);
+        const uint8_t *data =
+            reinterpret_cast<uint8_t *>(write_data->buf.data());
+        buffer.insert(buffer.end(), data, data + num_bytes);
+        double timestamp =
+            static_cast<double>(write_data->timestamp) / ns_per_sec;
+        int ret =
+            _stream_iq_write_iq_data_no_gil(iq_fd, buffer, iq_direct_access,
+                                            iq_hash_state, results.diagnostics);
+
+        if (ret < 0) {
+            continue;
+        }
+
+        ssize_t written = write(ts_fd, &timestamp, sizeof(timestamp));
+        if (written < 0) {
+            LOG_ERR("%s:%u write: %s",
+                    std::source_location::current().file_name(),
+                    std::source_location::current().line(), strerror(errno));
+        }
+
+        ts_hash_state.update(&timestamp, sizeof(timestamp));
+
+        entries_written += 1;
+        if (write_data->gps_info.updated) {
+            results.metadata.gps_updates.emplace_back(write_data->gps_info);
+        }
+    }
+    auto stop = steady_now();
+    close_fd(ts_fd);
+    results.metadata.ts_hash = ts_hash_state.digest();
+
+    LOG_DBG("%lu bytes dropped", buffer.size());
+    LOG_DBG("Entries written: %lu", entries_written);
+
+    results.metadata.total_captures = entries_written;
+    results.metadata.write_duration = stop - start;
+
+    double speed =
+        (static_cast<double>(results.diagnostics.data_bytes_written) /
+         static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(
+                                 results.metadata.write_duration)
+                                 .count())) /
+        1e6;
+    LOG_DBG("Bytes captured: %lu bytes",
+            results.diagnostics.data_bytes_written);
+    LOG_DBG("Padding added: %lu bytes", results.diagnostics.padding_written);
+    LOG_INF("Data saved at ~%f MB/s", speed);
+}
+
+int SM::_stream_iq_open_fd_no_gil(int old_fd, const std::string &save_dir,
+                                  bool iq, int32_t chunk, bool direct) {
+    std::stringstream ss;
+    if (old_fd > 0) {
+        close_fd(old_fd);
+    }
+
+    if (iq) {
+        ss << save_dir << "/"
+           << "iq" << std::setw(2) << std::setfill('0') << chunk << ".c8";
+    }
+
+    int new_fd = open_fd(ss.str().c_str(), direct);
+    if (new_fd < 0) {
+        LOG_ERR("open: %s", strerror(errno));
+    }
+
+    return new_fd;
+}
+
+int SM::_stream_iq_write_iq_data_no_gil(int iq_fd, std::vector<uint8_t> &data,
+                                        bool direct,
+                                        xxh::hash_state64_t &hash_stream,
+                                        StreamDiagnostics &diagnostics) {
+    int ret = 0;
+    ssize_t bytes_written = 0;
+
+    if (direct && data.size() >= PAGE_SIZE) {
+        size_t size = (data.size() / PAGE_SIZE) * PAGE_SIZE;
+        bytes_written = write(iq_fd, data.data(), size);
+    } else if (!direct) {
+        bytes_written = write(iq_fd, data.data(), data.size());
+    }
+
+    if (bytes_written < 0) {
+        LOG_ERR("%s:%u write: %s", std::source_location::current().file_name(),
+                std::source_location::current().line(), strerror(errno));
+        ret = bytes_written;
+    } else {
+        hash_stream.update(data.data(), bytes_written);
+        data.erase(data.begin(), data.begin() + bytes_written);
+        diagnostics.data_bytes_written += bytes_written;
+    }
+
+    return ret;
+}
+
+void SM::_stream_iq_flush_chunk_no_gil(int iq_fd, std::vector<uint8_t> &buffer,
+                                       bool direct,
+                                       xxh::hash_state64_t &hash_stream,
+                                       StreamDiagnostics &diagnostics) {
+    ssize_t err = 0;
+    size_t old_size = buffer.size();
+
+    if (!buffer.empty() && direct) {
+        ASSERT(iq_fd > 0, "The file descriptor should be positive");
+        size_t new_size = (((old_size - 1) / PAGE_SIZE) + 1) * PAGE_SIZE;
+        buffer.resize(new_size);
+        err = write(iq_fd, buffer.data(), buffer.size());
+    } else if (!buffer.empty()) {
+        ASSERT(iq_fd > 0, "The file descriptor should be positive");
+        err = write(iq_fd, buffer.data(), buffer.size());
+    }
+
+    if (err < 0) {
+        LOG_ERR("%s:%u write: %s", std::source_location::current().file_name(),
+                std::source_location::current().line(), strerror(errno));
+    } else if (!buffer.empty()) {
+        hash_stream.update(buffer.data(), err);
+        buffer.erase(buffer.begin(), buffer.begin() + err);
+        diagnostics.data_bytes_written += old_size;
+        diagnostics.padding_written += (err - old_size);
+    }
+}
+
+void SM::_stream_iq_save_hash_digest_no_gil(
+    int iq_fd, xxh::hash_state64_t &hash_stream,
+    std::vector<xxh::hash64_t> &save_vector) const {
+    if (iq_fd < 0) {
+        return;
+    }
+    save_vector.emplace_back(hash_stream.digest());
+    hash_stream.reset(_configs.hash_seed);
 }
 
 bool SM::_is_networked() const {
