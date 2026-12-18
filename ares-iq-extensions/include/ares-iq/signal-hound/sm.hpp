@@ -146,7 +146,7 @@ class SM {
         explicit StreamParameters(const py::kwargs &kwargs);
 
         uint64_t file_chunk_size = 4000000000;
-        std::chrono::milliseconds duration = 0s;
+        std::chrono::milliseconds duration = 5s;
         std::string save_directory;
         bool silent = true;
         bool verbose = false;
@@ -163,8 +163,8 @@ class SM {
     struct CaptureParameters {
         explicit CaptureParameters(const py::kwargs &kwargs);
 
-        uint64_t capture_size;
-        bool silent;
+        uint64_t capture_size = 4000000000;
+        bool silent = true;
     };
 
     inline static auto steady_now = std::chrono::steady_clock::now;

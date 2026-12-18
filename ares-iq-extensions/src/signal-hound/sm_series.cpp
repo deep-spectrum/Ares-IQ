@@ -35,6 +35,7 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#include <bitset>
 
 namespace py = pybind11;
 using namespace std::chrono_literals;
@@ -309,6 +310,11 @@ void SM::_set_reference_level_released(double ref) const {
 void SM::_set_sample_rate(int decimation) const {
     if (!_open) {
         throw SmException(SmException::NOT_OPEN);
+    }
+
+    std::bitset<sizeof(int) * CHAR_BIT> bits{static_cast<unsigned int>(decimation)};
+    if (bits.count() != 1) {
+        throw SmException("Decimation must be a power of 2");
     }
 
     SM_API_CALL(smSetIQSampleRate, _fd, decimation);

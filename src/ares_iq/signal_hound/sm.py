@@ -211,32 +211,34 @@ class SM(ABC):
             raise SmException(e)
         self._gps_stamping = False
         self._logger = logger
+        self._bandwidth = self.bandwidth
+        self._sw_filter = configs_.software_filter
+        self._decimation = configs_.decimation
 
         if model == SmDeviceType.SM200C or model == SmDeviceType.SM435C:
-            self._sample_rate = 200e6 / configs.decimation
+            self._sample_rate = 200e6 / configs_.decimation
         else:
-            self._sample_rate = 50e6 / configs.decimation
+            self._sample_rate = 50e6 / configs_.decimation
 
-    def capture_iq(self, center: float, bw: float, capture_size: int, silent: bool = True, verbose: bool = False) -> \
-            tuple[list[IQData], list[QuantizedData], list[SmGpsInfo]]:
+    def capture_iq(self, **kwargs) -> tuple[list[IQData], list[QuantizedData], list[SmGpsInfo]]:
         """Capture IQ data from the SDR.
 
-        Args:
-            center: The center frequency in Hz.
-            bw: The bandwidth in Hz.
-            capture_size: The maximum amount of IQ data to collect in bytes.
-            silent: Do not show the progress bar.
-            verbose: Show the logging messages.
+        Keyword Args:
+            center_frequency: The center frequency of the data collection in Hz. If not specified, the API will use the last configured value.
+            decimation: The decimation of the I/Q data as a power of 2. If not specified, the API will use the last configured value.
+            bandwidth: The bandwidth of the capture in Hz. If not specified, the API will use the last configured value.
+            software_filter: Set to True to enable the software filter. This is only supported on USB devices. If not specified, the API will use the last configured value.
+            reference_level: Set the reference level of the receiver in dBm. If not specified, the API will use the last configured value.
+            capture_size: The maximum amount of IQ data to collect in bytes. Default is 4000000000.
+            silent: Do not show the progress bar. Default is True.
+            verbose: Show the logging messages. Default is False.
 
         Raises:
             ValueError: Bad configuration arguments.
             RuntimeError: Any other error.
-
-        Notes:
-            This will automatically open a connection if there is no open connection.
         """
         try:
-            iq_data, timestamps, gps_info = self._dev.capture_iq(center, bw, capture_size, silent, verbose)
+            iq_data, timestamps, gps_info = self._dev.capture_iq(**kwargs)
         except _SmException as e:
             raise SmException(e)
 
@@ -281,6 +283,7 @@ class SM(ABC):
 
         Notes:
             This will automatically open a connection if there is no open connection.
+        todo
         """
         try:
             locked = self._dev.gps_sync(target_lock_state.value, timeout)
@@ -304,6 +307,13 @@ class SM(ABC):
         """
         try:
             self._dev.close()
+        except _SmException as e:
+            raise SmException(e)
+
+    def abort_measurement(self):
+        """Abort the current measurement mode."""
+        try:
+            self._dev.abort_measurement()
         except _SmException as e:
             raise SmException(e)
 
@@ -405,28 +415,32 @@ class SM(ABC):
         save_directory.mkdir(exist_ok=True)
         return save_directory
 
-    def stream_iq(self, center: float, bw: float, chunk_size: int, duration: datetime.timedelta,
-                  save_directory: str | Path, ref_level: float | None = None, silent: bool = True,
-                  verbose: bool = False, stop_sample_loss: bool = False, stop_cb: Callable[[], None] | None = None,
-                  ram_usage_limit: int | None = 0, start_time: SmStartTime | None = None):
+    def stream_iq(self, save_directory: str | Path, stop_cb: Callable[[], None] | None = None,
+                  ram_usage_limit: int | None = 0, start_time: SmStartTime | None = None, **kwargs):
         """Stream I/Q data to disk.
 
         Args:
-            center: The center frequency in Hz.
-            bw: The capture bandwidth in Hz.
-            chunk_size: The file chunk size in bytes.
-            duration: The amount of time to stream I/Q for.
             save_directory: The directory to save the I/Q data, timestamps, and metadata to. If this directory does
                             not exist, then this method will attempt to create the specified directory.
-            ref_level: The power reference level in dBm. If `None`, then the level will default to -20dBm.
-            silent: Run the streamed capture in silent mode (no status bars). By default, this is `True`.
-            verbose: Run the streamed capture in verbose mode (info logging messages). By default, this is `False`.
-            stop_sample_loss: Stop the streamed capture if sample loss starts occurring. By default, this is `False`.
             stop_cb: User callback for notifying when the streamed capture is done. By default, this is `None`.
             ram_usage_limit: The RAM usage limit in bytes for the write queue. If `None`, there is no limit which may
                              lead to a crash. If `0`, then the limit will be set to half of the system's memory. It is
                              recommended that this parameter be on the magnitude of GB.
             start_time: The timestamp to start the measurement at. If `None`, start the measurement immediately.
+
+        Keyword Args:
+            center_frequency: The center frequency of the data collection in Hz. If not specified, the API will use the last configured value.
+            decimation: The decimation of the I/Q data as a power of 2. If not specified, the API will use the last configured value.
+            bandwidth: The bandwidth of the capture in Hz. If not specified, the API will use the last configured value.
+            software_filter: Set to True to enable the software filter. This is only supported on USB devices. If not specified, the API will use the last configured value.
+            reference_level: Set the reference level of the receiver in dBm. If not specified, the API will use the last configured value.
+            file_chunk_size: The maximum size of a I/Q data file. By default, this is 4000000000.
+            duration: The duration of the stream. By default, this is 5 seconds.
+            save_directory: The directory to save the I/Q data, timestamps, and metadata to. If this directory does not exist, then this method will attempt to create the specified directory. This is required.
+            silent: Run the streamed capture in silent mode (no status bars). By default, this is `True`.
+            verbose: Run the streamed capture in verbose mode (info logging messages). By default, this is `False`.
+            stop_sample_loss: Stop the streamed capture if sample loss starts occurring. By default, this is `False`.
+            stop_cb: User callback for notifying when the streamed capture is done. By default, this is `None`.
         """
         save_directory = self._create_save_directory(save_directory)
 
@@ -444,28 +458,15 @@ class SM(ABC):
         if start_time is None:
             start_time = SmStartTime()
 
-        params = _StreamParameters(
-            center_frequency=center,
-            bandwidth=bw,
-            file_chunk_size=chunk_size,
-            duration=duration,
-            save_directory=str(save_directory),
-            ref_level=ref_level,
-            silent=silent,
-            verbose=verbose,
-            stop_sample_loss=stop_sample_loss,
-            done_cb=done,
-            max_buffer_size=_ram_usage_limit,
-            start_time_sec=start_time.second,
-            start_time_usec=start_time.microsecond,
-        )
+        params = kwargs | {"save_directory": save_directory, "done_cb": done, "max_buffer_size": _ram_usage_limit,
+                           "stream_cb": None, "start_time_sec": start_time.second,
+                           "start_time_usec": start_time.microsecond}
 
         try:
-            meta = self._dev.stream_iq(params)
+            meta = self._dev.stream_iq(**params)
         except _SmException as e:
             raise SmException(e)
 
-        meta["parameters"] = params.as_dict()
         meta["parameters"]["duration"] = meta["parameters"]["duration"].total_seconds()
         meta["parameters"]["ram_usage_limit"] = ram_usage_limit
         meta["parameters"]["gps_timestamping"] = self._gps_stamping
@@ -508,99 +509,7 @@ class SM(ABC):
             raise SmException(e)
         self._gps_stamping = enable
 
-    def abort_measurement(self):
-        """Abort the current measurement mode."""
-        try:
-            self._dev.abort_measurement()
-        except _SmException as e:
-            raise SmException(e)
-
-    def register_logger(self, logger_redirect: logging.Logger | None = logger):
-        """Register a logger with the core module.
-
-        Args:
-            logger_redirect: The logger to register with the core. If `None`, then unregister and use the core module logger.
-        """
-        if logger_redirect is None:
-            self._dev.register_log_callbacks(None, None, None, None, None, None, None)
-            return
-
-        self._logger = logger_redirect
-        self._dev.register_log_callbacks(self._debug, self._info, self._warning, self._error, self._critical,
-                                         self._get_level, self._set_level)
-
-    def set_log_level(self, level: int):
-        """Set logging level of the SM core library.
-
-        Args:
-            level: The new logging level of the core library.
-
-        Raises
-            ValueError: If the logging level is invalid.
-
-        Notes:
-            This is compatible with the logging levels found in the python logging module.
-
-            - `10`: DEBUG
-            - `20`: INFO
-            - `30`: WARNING
-            - `40`: ERROR
-            - `50`: CRITICAL
-            - `60`: OFF
-        """
-        self._dev.set_log_level(level)
-
-    def get_log_level(self) -> int:
-        """Retrieve the current logging level of the core logger.
-
-        Returns:
-            The logging level.
-
-        Notes:
-            This is compatible with the logging levels found in the python logging module.
-
-            - `10`: DEBUG
-            - `20`: INFO
-            - `30`: WARNING
-            - `40`: ERROR
-            - `50`: CRITICAL
-            - `60`: OFF
-        """
-        return self._dev.get_log_level()
-
-    def _debug(self, msg: str):
-        if self._logger is None:
-            return
-        self._logger.debug(msg)
-
-    def _info(self, msg: str):
-        if self._logger is None:
-            return
-        self._logger.info(msg)
-
-    def _warning(self, msg: str):
-        if self._logger is None:
-            return
-        self._logger.warning(msg)
-
-    def _error(self, msg: str):
-        if self._logger is None:
-            return
-        self._logger.error(msg)
-
-    def _critical(self, msg: str):
-        if self._logger is None:
-            return
-        self._logger.critical(msg)
-
-    def _get_level(self):
-        return self._logger.level
-
-    def _set_level(self, level: int):
-        self._logger.setLevel(level)
-
-    def get_gps_module_info(self, timeout: datetime.timedelta = datetime.timedelta(seconds=5)) -> dict[
-        str, str | list[str]]:
+    def get_gps_module_info(self, timeout: datetime.timedelta = datetime.timedelta(seconds=5)) -> dict[str, str | list[str]]:
         """Get the GPS module information from the SM device.
 
         Args:
@@ -611,13 +520,169 @@ class SM(ABC):
         """
         return self._dev.get_gps_module_info(timeout)
 
+    def firmware_version(self) -> tuple[int, int, int]:
+        try:
+            return self._dev.firmware_version()
+        except _SmException as e:
+            SmException(e)
+
     @property
-    def ref_level(self) -> float:
-        return self._dev.get_reference_level()
-    
+    def center_frequency(self) -> float:
+        try:
+            return self._dev.get_center_frequency()
+        except _SmException as e:
+            raise SmException(e)
+
+    @center_frequency.setter
+    def center_frequency(self, cf: float):
+        try:
+            self._dev.set_center_frequency(cf)
+        except _SmException as e:
+            raise SmException(e)
+
+    @property
+    def bandwidth(self) -> float:
+        try:
+            return self._dev.get_bandwidth()[0]
+        except _SmException as e:
+            raise SmException(e)
+
+    @bandwidth.setter
+    def bandwidth(self, bw: float):
+        try:
+            self._dev.set_bandwidth(bw, self._sw_filter)
+            self._bandwidth = self.bandwidth
+        except _SmException as e:
+            raise SmException(e)
+
+    @property
+    def sw_filter(self):
+        return self._sw_filter
+
+    @sw_filter.setter
+    def sw_filter(self, enable: bool):
+        try:
+            self._dev.set_bandwidth(self._bandwidth, enable)
+        except _SmException as e:
+            raise SmException(e)
+
+    @property
+    def reference_level(self) -> float:
+        try:
+            return self._dev.get_reference_level()
+        except _SmException as e:
+            raise SmException(e)
+
+    @reference_level.setter
+    def reference_level(self, ref_lvl: float):
+        try:
+            self._dev.set_reference_level(ref_lvl)
+        except _SmException as e:
+            raise SmException(e)
+
+    @property
+    def decimation(self) -> int:
+        return self._decimation
+
+    @decimation.setter
+    def decimation(self, decimation_: int):
+        try:
+            self._dev.set_sample_rate(decimation_)
+            self._decimation = decimation_
+        except _SmException as e:
+            raise SmException(e)
+
     @property
     def sample_rate(self) -> float:
-        return self._sample_rate
+        try:
+            return self._dev.get_bandwidth()[1]
+        except _SmException as e:
+            raise SmException(e)
+
+
+    # def register_logger(self, logger_redirect: logging.Logger | None = logger):
+    #     """Register a logger with the core module.
+    #
+    #     Args:
+    #         logger_redirect: The logger to register with the core. If `None`, then unregister and use the core module logger.
+    #     """
+    #     if logger_redirect is None:
+    #         self._dev.register_log_callbacks(None, None, None, None, None, None, None)
+    #         return
+    #
+    #     self._logger = logger_redirect
+    #     self._dev.register_log_callbacks(self._debug, self._info, self._warning, self._error, self._critical,
+    #                                      self._get_level, self._set_level)
+    #
+    # def set_log_level(self, level: int):
+    #     """Set logging level of the SM core library.
+    #
+    #     Args:
+    #         level: The new logging level of the core library.
+    #
+    #     Raises
+    #         ValueError: If the logging level is invalid.
+    #
+    #     Notes:
+    #         This is compatible with the logging levels found in the python logging module.
+    #
+    #         - `10`: DEBUG
+    #         - `20`: INFO
+    #         - `30`: WARNING
+    #         - `40`: ERROR
+    #         - `50`: CRITICAL
+    #         - `60`: OFF
+    #     """
+    #     self._dev.set_log_level(level)
+    #
+    # def get_log_level(self) -> int:
+    #     """Retrieve the current logging level of the core logger.
+    #
+    #     Returns:
+    #         The logging level.
+    #
+    #     Notes:
+    #         This is compatible with the logging levels found in the python logging module.
+    #
+    #         - `10`: DEBUG
+    #         - `20`: INFO
+    #         - `30`: WARNING
+    #         - `40`: ERROR
+    #         - `50`: CRITICAL
+    #         - `60`: OFF
+    #     """
+    #     return self._dev.get_log_level()
+    #
+    # def _debug(self, msg: str):
+    #     if self._logger is None:
+    #         return
+    #     self._logger.debug(msg)
+    #
+    # def _info(self, msg: str):
+    #     if self._logger is None:
+    #         return
+    #     self._logger.info(msg)
+    #
+    # def _warning(self, msg: str):
+    #     if self._logger is None:
+    #         return
+    #     self._logger.warning(msg)
+    #
+    # def _error(self, msg: str):
+    #     if self._logger is None:
+    #         return
+    #     self._logger.error(msg)
+    #
+    # def _critical(self, msg: str):
+    #     if self._logger is None:
+    #         return
+    #     self._logger.critical(msg)
+    #
+    # def _get_level(self):
+    #     return self._logger.level
+    #
+    # def _set_level(self, level: int):
+    #     self._logger.setLevel(level)
 
 
 @dataclass(frozen=True)
